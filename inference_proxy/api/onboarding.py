@@ -68,9 +68,16 @@ from inference_proxy.placement.catalog import BUILTIN_PROFILES
 
 logger = structlog.get_logger()
 
-# Leaderboard timezone picker (RFE #299). Computed once at import: the sorted
-# IANA names, e.g. ("UTC", "America/New_York", ...).
-TZ_NAMES = sorted(available_timezones())
+# Leaderboard timezone picker (RFE #299). Browsers reject the non-IANA
+# entries Fedora tzdata ships (localtime is a symlink, Factory a sentinel,
+# posix/ and right/ are link farms), so offer only names Intl accepts.
+TZ_NAMES = sorted(
+    name
+    for name in available_timezones()
+    if name not in {"localtime", "Factory"}
+    and not name.startswith(("posix/", "right/"))
+    and ".." not in name
+)
 
 onboarding_router = APIRouter(tags=["onboarding"])
 

@@ -498,6 +498,27 @@ vm.runInContext(source, sandbox);
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
+  } else if (FILTER_ACTION === "range-empty") {
+    // All clears the picker; then Date Range with an unpicked range: the
+    // token refresh path calls loadLeaderboard directly, so the URL must
+    // not carry empty bounds (PR #300).
+    byId("filter-all").click();
+    await new Promise(function (resolve) { setTimeout(resolve, 10); });
+    byId("filter-range").click();
+    await new Promise(function (resolve) { setTimeout(resolve, 10); });
+    byId("token-form").listeners.submit({ preventDefault: function () {} });
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+  } else if (FILTER_ACTION === "bad-tz") {
+    // A browser-rejected zone name must not freeze the board (PR #300).
+    byId("filter-tz").value = "localtime";
+    byId("filter-tz").listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
   }
 
   process.stdout.write(JSON.stringify({
@@ -1189,3 +1210,22 @@ def test_month_picker_stays_in_lockstep_with_the_fetched_bounds() -> None:
     assert result["filter"]["fetches"][-1] == (
         f"/onboarding/leaderboard?since={since}&until={until}&tz=UTC"
     )
+
+
+def test_unsupported_timezone_name_falls_back_to_utc_without_dying() -> None:
+    """A browser-rejected zone (e.g. localtime, if ever offered) must not
+    freeze the board: the fetch still happens on UTC bounds (PR #300)."""
+    since, until = _month_bounds()
+    result = _run([_user(1, "Bo", 10)], filter_action="bad-tz")
+
+    assert result["filter"]["fetches"][-1] == (
+        f"/onboarding/leaderboard?since={since}&until={until}&tz=localtime"
+    )
+
+
+def test_empty_date_range_omits_empty_bounds_from_the_request() -> None:
+    """Date Range with an unpicked range never sends since/until, so the
+    direct loadLeaderboard callers cannot 400 on empty dates (PR #300)."""
+    result = _run([_user(1, "Bo", 10)], filter_action="range-empty")
+
+    assert result["filter"]["fetches"][-1] == "/onboarding/leaderboard?tz=UTC"
