@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,7 @@ const clipboardWrites = [];
 const deferred = [];
 const deferredInclude = [];
 const BOTH_FAIL = __BOTH_FAIL__;
+const FILTER_ACTION = __FILTER_ACTION__;
 
 class Element {
   constructor(tag) {
@@ -126,7 +128,24 @@ buildHead("leaderboard-head", [null, "text", "number", "number", "number", "numb
 // The template ships the ranking state and a hidden error banner.
 byId("leaderboard-head").children[0].children[6].setAttribute("aria-sort", "descending");
 byId("error-banner").hidden = true;
+// The template ships the Timezone select defaulted to UTC (RFE #299).
+byId("filter-tz").value = "UTC";
 if (!ADMIN_VIEW) buildHead("tokens-head", ["text", "text", "date", "date", "text", "text", null]);
+
+// The page's default view is the current month in UTC (RFE #299); mirror the
+// page's monthBounds() so the mock answers the exact URLs the page requests.
+function monthBoundsUtc() {
+  const now = new Date();
+  const p = function (n) { return String(n).padStart(2, "0"); };
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  const endYear = month === 12 ? year + 1 : year;
+  const endMonth = month === 12 ? 1 : month + 1;
+  return { since: year + "-" + p(month) + "-01", until: endYear + "-" + p(endMonth) + "-01" };
+}
+const _MONTH = monthBoundsUtc();
+const PLAIN_URL = "/onboarding/leaderboard?since=" + _MONTH.since + "&until=" + _MONTH.until + "&tz=UTC";
+const WIDE_URL = "/onboarding/leaderboard?include_admins=1&since=" + _MONTH.since + "&until=" + _MONTH.until + "&tz=UTC";
 
 const payloads = {
   "/auth/me": { id: 1, email: "me@example.com", name: "Me", picture: null },
@@ -136,14 +155,15 @@ const payloads = {
     harnesses: [],
     token: TOKEN,
   },
-  "/onboarding/leaderboard": LEADERBOARD_ROWS,
-  "/onboarding/leaderboard?include_admins=1": HAVE_INCLUDE ? INCLUDE_ROWS : undefined,
+  [PLAIN_URL]: LEADERBOARD_ROWS,
+  [WIDE_URL]: HAVE_INCLUDE ? INCLUDE_ROWS : undefined,
   "/onboarding/token": { name: "default" },
   "/onboarding/token/reveal": { token: "qiip_revealed_value" },
 };
 
 const sandbox = {
   console,
+  Intl,
   showToast: function (message, type) { toasts.push([message, type]); },
   confirmDialog: async function () { return true; },
   navigator: {
@@ -165,19 +185,19 @@ const sandbox = {
     calls.push({ url: url, method: (options && options.method) || "GET" });
     const body = payloads[url];
     const plainIndex = calls.filter(function (call) {
-      return call.url === "/onboarding/leaderboard";
+      return call.url === PLAIN_URL;
     }).length - 1;
     const includeIndex = calls.filter(function (call) {
-      return call.url === "/onboarding/leaderboard?include_admins=1";
+      return call.url === WIDE_URL;
     }).length - 1;
     const failed = (FAIL_FIRST_PLAIN
-        && url === "/onboarding/leaderboard"
+        && url === PLAIN_URL
         && plainIndex === 0)
       || (FAIL_PLAIN_AFTER >= 0
-        && url === "/onboarding/leaderboard"
+        && url === PLAIN_URL
         && plainIndex >= FAIL_PLAIN_AFTER)
       || (FAIL_INCLUDE_FIRST
-        && url === "/onboarding/leaderboard?include_admins=1"
+        && url === WIDE_URL
         && includeIndex === 0);
     const respond = function () {
       return {
@@ -188,14 +208,14 @@ const sandbox = {
         },
       };
     };
-    if (DEFER_FIRST && url === "/onboarding/leaderboard" && deferred.length === 0) {
+    if (DEFER_FIRST && url === PLAIN_URL && deferred.length === 0) {
       // Hold the init plain fetch until the driver releases it, so the
       // request-id guard's stale-response path is exercised (RFE #271).
       return new Promise(function (resolve) {
         deferred.push(function () { resolve(respond()); });
       });
     }
-    if (DEFER_INCLUDE && url === "/onboarding/leaderboard?include_admins=1") {
+    if (DEFER_INCLUDE && url === WIDE_URL) {
       // Hold widen fetches so the driver can choose the order in which they
       // resolve (RFE #271): with overlap mode the stale widen failure must
       // land while the re-check is still in flight to exercise the guard.
@@ -378,7 +398,7 @@ vm.runInContext(source, sandbox);
   const include = {
     before: noteBefore,
     fetches: calls.filter(function (call) {
-      return call.url === "/onboarding/leaderboard?include_admins=1";
+      return call.url === WIDE_URL;
     }).length,
     note: byId("board-note").textContent,
     users: users(),
@@ -399,20 +419,66 @@ vm.runInContext(source, sandbox);
   }
   if (includeToggle && !OVERLAP && !NO_INTERACTION && !STALE_INIT && !BOTH_FAIL) {
     const plainBefore = calls.filter(function (call) {
-      return call.url === "/onboarding/leaderboard";
+      return call.url === PLAIN_URL;
     }).length;
     includeToggle.checked = false;
     await includeToggle.listeners.change({});
     await new Promise(function (resolve) { setTimeout(resolve, 20); });
     uncheck = {
       plainFetches: calls.filter(function (call) {
-        return call.url === "/onboarding/leaderboard";
+        return call.url === PLAIN_URL;
       }).length - plainBefore,
       note: byId("board-note").textContent,
       users: users(),
       checked: includeToggle ? includeToggle.checked : null,
       toasts: toasts.slice(),
     };
+  }
+
+  const filterLog = {
+    fetches: calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; }),
+    rangeStart: byId("range-start").value,
+    rangeEnd: byId("range-end").value,
+    tz: byId("filter-tz").value,
+    pressed: ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    }),
+    toasts: toasts.slice(),
+  };
+  if (FILTER_ACTION === "all") {
+    byId("filter-all").click();
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
+    filterLog.toasts = toasts.slice();
+  } else if (FILTER_ACTION === "range") {
+    byId("filter-range").click();
+    await new Promise(function (resolve) { setTimeout(resolve, 10); });
+    byId("range-start").value = "2026-11-01";
+    byId("range-end").value = "2026-11-30";
+    byId("range-start").listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    byId("filter-tz").value = "America/New_York";
+    byId("filter-tz").listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.tz = byId("filter-tz").value;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
+    filterLog.toasts = toasts.slice();
   }
 
   process.stdout.write(JSON.stringify({
@@ -430,9 +496,10 @@ vm.runInContext(source, sandbox);
     }),
     rowsAfterRerender: byId("leaderboard-body").children.length,
     leaderboardFetches: calls.filter(function (call) {
-      return call.url === "/onboarding/leaderboard";
+      return call.url === PLAIN_URL;
     }).length,
     fetches: calls.map(function (call) { return call.url; }),
+    filter: filterLog,
     errorBannerText: byId("error-banner").textContent,
     errorBannerHidden: byId("error-banner").hidden,
     lastUpdated: byId("last-updated").textContent,
@@ -470,6 +537,7 @@ def _run(
     no_interaction: bool = False,
     stale_init: bool = False,
     both_fail: str = "",
+    filter_action: str = "",
     lang: str = "en_US.UTF-8",
 ) -> dict[str, Any]:
     node = shutil.which("node")
@@ -493,6 +561,7 @@ def _run(
         .replace("NO_INTERACTION", "true" if no_interaction else "false")
         .replace("STALE_INIT", "true" if stale_init else "false")
         .replace("__BOTH_FAIL__", json.dumps(both_fail))
+        .replace("__FILTER_ACTION__", json.dumps(filter_action))
         .replace("TOKEN", json.dumps(token))
     )
     result = subprocess.run(
@@ -675,10 +744,11 @@ def test_admin_view_renders_the_ranking_alone() -> None:
     # The ranking alone loads: no identity, state, token or config request.
     # (The admin harness then works its Include admin users toggle: one
     # widen fetch, then one plain fetch from unchecking -- RFE #271.)
+    since, until = _month_bounds()
     assert result["fetches"] == [
-        "/onboarding/leaderboard",
-        "/onboarding/leaderboard?include_admins=1",
-        "/onboarding/leaderboard",
+        f"/onboarding/leaderboard?since={since}&until={until}&tz=UTC",
+        f"/onboarding/leaderboard?include_admins=1&since={since}&until={until}&tz=UTC",
+        f"/onboarding/leaderboard?since={since}&until={until}&tz=UTC",
     ]
     assert result["errorBannerText"] == ""
     assert result["tokenRows"] == []
@@ -1037,3 +1107,51 @@ def test_delete_still_sits_in_the_actions_cell() -> None:
     # The actions cell holds Delete alone; the copy icon belongs to the prefix.
     assert result["copy"]["prefixText"] == "qiip_abc123"
     assert result["tokenRows"] == ["default"]
+
+
+def _month_bounds() -> tuple[str, str]:
+    """Current calendar month in UTC as (since, until), mirroring the page."""
+    now = datetime.now(UTC)
+    end_year, end_month = (
+        (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+    )
+    return (
+        f"{now.year}-{now.month:02d}-01",
+        f"{end_year}-{end_month:02d}-01",
+    )
+
+
+def test_current_month_is_the_default_view_and_limits_the_fetch() -> None:
+    """On entry Current Month is pressed and the fetch carries the current
+    month's bounds in UTC (RFE #299)."""
+    since, until = _month_bounds()
+    result = _run([_user(1, "Bo", 10)])
+
+    assert result["filter"]["fetches"][0] == (
+        f"/onboarding/leaderboard?since={since}&until={until}&tz=UTC"
+    )
+    assert result["filter"]["pressed"] == ["false", "true", "false"]
+    assert result["filter"]["rangeStart"] == since
+    assert result["filter"]["rangeEnd"] == until
+    assert result["filter"]["tz"] == "UTC"
+    assert result["users"] == ["Bo (you)"]
+
+
+def test_all_button_switches_to_all_time_and_clears_the_picker() -> None:
+    result = _run([_user(1, "Bo", 10)], filter_action="all")
+
+    assert result["filter"]["fetches"][-1] == "/onboarding/leaderboard"
+    assert result["filter"]["pressed"] == ["true", "false", "false"]
+    assert result["filter"]["rangeStart"] == ""
+    assert result["filter"]["rangeEnd"] == ""
+
+
+def test_date_range_and_timezone_drive_the_request() -> None:
+    result = _run([_user(1, "Bo", 10)], filter_action="range")
+
+    assert result["filter"]["pressed"] == ["false", "false", "true"]
+    assert result["filter"]["rangeStart"] == "2026-11-01"
+    assert result["filter"]["rangeEnd"] == "2026-11-30"
+    last = result["filter"]["fetches"][-1]
+    assert "since=2026-11-01&until=2026-11-30" in last
+    assert last.endswith("&tz=America%2FNew_York")
