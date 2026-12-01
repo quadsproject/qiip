@@ -183,7 +183,17 @@ const sandbox = {
   confirm: function () { return true; },
   fetch: async function (url, options) {
     calls.push({ url: url, method: (options && options.method) || "GET" });
-    const body = payloads[url];
+    // Only the default month URLs are keyed in payloads; every other
+    // leaderboard URL (All, Date Range, degraded bad-tz, tz-only) is
+    // answered with the same fixture rows so the filter tests exercise
+    // the full request-to-render path instead of 404 error toasts.
+    // The widen URL must keep its payload: undefined there is what the
+    // failure-path tests rely on (PR #300).
+    const body = (url in payloads)
+      ? payloads[url]
+      : (url.indexOf("/onboarding/leaderboard") === 0 && url !== WIDE_URL
+          ? LEADERBOARD_ROWS
+          : undefined);
     const plainIndex = calls.filter(function (call) {
       return call.url === PLAIN_URL;
     }).length - 1;
@@ -460,6 +470,7 @@ vm.runInContext(source, sandbox);
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
+    filterLog.users = users();
     filterLog.toasts = toasts.slice();
   } else if (FILTER_ACTION === "range") {
     byId("filter-range").click();
@@ -481,6 +492,7 @@ vm.runInContext(source, sandbox);
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
+    filterLog.users = users();
     filterLog.toasts = toasts.slice();
   } else if (FILTER_ACTION === "rollover") {
     // A page left open across a month rollover: the picker shows stale
@@ -498,6 +510,8 @@ vm.runInContext(source, sandbox);
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
+    filterLog.users = users();
+    filterLog.toasts = toasts.slice();
   } else if (FILTER_ACTION === "range-empty") {
     // All clears the picker; then Date Range with an unpicked range: the
     // token refresh path calls loadLeaderboard directly, so the URL must
@@ -511,6 +525,8 @@ vm.runInContext(source, sandbox);
     filterLog.fetches = calls.filter(function (call) {
       return call.url.indexOf("/onboarding/leaderboard") === 0;
     }).map(function (call) { return call.url; });
+    filterLog.users = users();
+    filterLog.toasts = toasts.slice();
   } else if (FILTER_ACTION === "bad-tz") {
     // A browser-rejected zone name must not freeze the board (PR #300).
     byId("filter-tz").value = "localtime";
@@ -519,6 +535,8 @@ vm.runInContext(source, sandbox);
     filterLog.fetches = calls.filter(function (call) {
       return call.url.indexOf("/onboarding/leaderboard") === 0;
     }).map(function (call) { return call.url; });
+    filterLog.users = users();
+    filterLog.toasts = toasts.slice();
   }
 
   process.stdout.write(JSON.stringify({
@@ -1160,6 +1178,13 @@ def _month_bounds() -> tuple[str, str]:
     )
 
 
+def _no_error_toasts(toasts: list[list[str]]) -> bool:
+    """True when no toast is a leaderboard update failure (PR #300)."""
+    return not any(
+        "Could not update the leaderboard" in message for message, _ in toasts
+    )
+
+
 def test_current_month_is_the_default_view_and_limits_the_fetch() -> None:
     """On entry Current Month is pressed and the fetch carries the current
     month's bounds in UTC (RFE #299)."""
@@ -1186,6 +1211,9 @@ def test_all_button_switches_to_all_time_and_clears_the_picker() -> None:
     assert result["filter"]["rangeEnd"] == ""
     # Without a range the zone control has nothing to affect (PR #300).
     assert result["filter"]["tzDisabled"] is True
+    # The All fetch is served and re-renders, with no failure toast.
+    assert result["filter"]["users"] == ["Bo (you)"]
+    assert _no_error_toasts(result["filter"]["toasts"])
 
 
 def test_date_range_and_timezone_drive_the_request() -> None:
@@ -1197,6 +1225,9 @@ def test_date_range_and_timezone_drive_the_request() -> None:
     last = result["filter"]["fetches"][-1]
     assert "since=2026-11-01&until=2026-11-30" in last
     assert last.endswith("&tz=America%2FNew_York")
+    # The Date Range and timezone fetches are served and re-render.
+    assert result["filter"]["users"] == ["Bo (you)"]
+    assert _no_error_toasts(result["filter"]["toasts"])
 
 
 def test_month_picker_stays_in_lockstep_with_the_fetched_bounds() -> None:
@@ -1222,6 +1253,10 @@ def test_unsupported_timezone_name_falls_back_to_utc_without_dying() -> None:
     assert result["filter"]["fetches"][-1] == (
         f"/onboarding/leaderboard?since={since}&until={until}"
     )
+    # The degraded fetch is served, re-renders, and raises no error toast:
+    # the board did not die.
+    assert result["filter"]["users"] == ["Bo (you)"]
+    assert _no_error_toasts(result["filter"]["toasts"])
 
 
 def test_empty_date_range_omits_empty_bounds_from_the_request() -> None:
@@ -1230,3 +1265,6 @@ def test_empty_date_range_omits_empty_bounds_from_the_request() -> None:
     result = _run([_user(1, "Bo", 10)], filter_action="range-empty")
 
     assert result["filter"]["fetches"][-1] == "/onboarding/leaderboard?tz=UTC"
+    # The tz-only fetch is served and re-renders with no failure toast.
+    assert result["filter"]["users"] == ["Bo (you)"]
+    assert _no_error_toasts(result["filter"]["toasts"])
