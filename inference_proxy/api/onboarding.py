@@ -19,9 +19,11 @@ from __future__ import annotations
 import asyncio
 import re
 import shlex
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -65,6 +67,10 @@ from inference_proxy.onboarding.script import (
 from inference_proxy.placement.catalog import BUILTIN_PROFILES
 
 logger = structlog.get_logger()
+
+# Leaderboard timezone picker (RFE #299). Computed once at import: the sorted
+# IANA names, e.g. ("UTC", "America/New_York", ...).
+TZ_NAMES = sorted(available_timezones())
 
 onboarding_router = APIRouter(tags=["onboarding"])
 
@@ -619,6 +625,7 @@ async def leaderboard_page(
             "active_page": "leaderboard",
             "viewer_role": role,
             "model_label": settings.pricing.model_label,
+            "tz_names": TZ_NAMES,
         },
     )
 
@@ -631,6 +638,9 @@ async def leaderboard(
     settings: Annotated[Settings, Depends(get_settings)],
     store: Annotated[AuthStore, Depends(get_auth_store)],
     include_admins: bool = False,
+    since: str | None = None,
+    until: str | None = None,
+    tz: str = "UTC",
 ) -> list[LeaderboardEntry]:
     """Rank users by usage; admin rows are never listed for non-admin viewers.
 
@@ -638,9 +648,43 @@ async def leaderboard(
     when the *viewer* is an admin (RFE #271): non-admin callers are ignored
     so the client can never widen the set for itself. Every authenticated
     viewer may read the default ranking; anonymous callers get 401.
+
+    ``since``/``until`` (YYYY-MM-DD, both-or-neither) scope the usage sums to
+    that date range, interpreted in the ``tz`` IANA zone; without them the
+    ranking is all-time (RFE #299).
     """
     include = include_admins and viewer_role(request, settings) == "admin"
-    rows = await asyncio.to_thread(store.list_leaderboard, include_admins=include)
+    since_iso = until_iso = None
+    if since is not None or until is not None:
+        try:
+            zone = ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise HTTPException(400, detail=f"unknown timezone: {tz}") from None
+
+        def bound(raw: str | None, *, day_after: bool) -> str | None:
+            if raw is None:
+                return None
+            try:
+                day = date.fromisoformat(raw)
+            except ValueError:
+                raise HTTPException(
+                    400, detail=f"invalid date: {raw!r} (expected YYYY-MM-DD)"
+                ) from None
+            if day_after:
+                day += timedelta(days=1)
+            inst = datetime.combine(day, time.min, tzinfo=zone)
+            return inst.astimezone(UTC).isoformat()
+
+        since_iso = bound(since, day_after=False)
+        until_iso = bound(until, day_after=True)
+        if since_iso and until_iso and until_iso <= since_iso:
+            raise HTTPException(400, detail="until must be after since")
+    rows = await asyncio.to_thread(
+        store.list_leaderboard,
+        include_admins=include,
+        since=since_iso,
+        until=until_iso,
+    )
     pricing = settings.pricing
     return [
         row.model_copy(

@@ -37,6 +37,26 @@
         <main id="main-content">
             <div id="error-banner" class="profile-error" hidden></div>
 
+            <section class="card board-filters" aria-label="Leaderboard date filter">
+                <div class="filter-group" role="group" aria-label="Time range">
+                    <button type="button" id="filter-all" class="btn btn-neutral filter-btn" aria-pressed="false">All</button>
+                    <button type="button" id="filter-month" class="btn btn-neutral filter-btn" aria-pressed="true">Current Month</button>
+                    <button type="button" id="filter-range" class="btn btn-neutral filter-btn" aria-pressed="false">Date Range</button>
+                </div>
+                <div class="filter-group">
+                    <label for="range-start">From</label>
+                    <input type="date" id="range-start" disabled>
+                    <label for="range-end">To</label>
+                    <input type="date" id="range-end" disabled>
+                </div>
+                <div class="filter-group">
+                    <label for="filter-tz">Timezone</label>
+                    <select id="filter-tz" class="setup-select">
+                        {% for name in tz_names %}<option value="{{ name }}"{% if name == "UTC" %} selected{% endif %}>{{ name }}</option>{% endfor %}
+                    </select>
+                </div>
+            </section>
+
             <section class="card">
                 <h2 class="card-title">Usage leaderboard</h2>
                 <div class="table-wrap">

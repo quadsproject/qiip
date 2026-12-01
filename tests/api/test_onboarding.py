@@ -1368,6 +1368,81 @@ class TestLeaderboard:
         assert local.get("/onboarding/leaderboard").status_code == 200
         assert TestClient(app).get("/onboarding/leaderboard").status_code == 401
 
+    def test_leaderboard_scopes_usage_to_a_date_range(
+        self, user_client: TestClient, auth_store: AuthStore
+    ) -> None:
+        """since/until/tz limit the ranking sums to the requested range
+        (RFE #299); usage outside the range counts zero."""
+        me = auth_store.list_users_with_stats()[0]
+        bob = auth_store.upsert_google_user(
+            google_sub="sub-bob-range",
+            email="bob-range@example.com",
+            name="Bob Range",
+            picture="",
+        )
+        bob_token = auth_store.create_token(bob.id, "bob-range-ci")
+        auth_store.record_usage(
+            user_id=bob.id,
+            token_id=bob_token.id,
+            model=MODEL_A,
+            endpoint="/v1/chat/completions",
+            total_tokens=1000,
+        )
+        today = store_module._utcnow().date()
+
+        rows = user_client.get(
+            "/onboarding/leaderboard",
+            params={
+                "since": today.isoformat(),
+                "until": (today + timedelta(days=1)).isoformat(),
+                "tz": "UTC",
+            },
+        ).json()
+        by_id = {row["id"]: row for row in rows}
+        assert by_id[bob.id]["total_tokens"] == 1000
+        assert by_id[me.id]["total_tokens"] == 0
+
+        future = (today + timedelta(days=2)).isoformat()
+        future_rows = user_client.get(
+            "/onboarding/leaderboard",
+            params={
+                "since": future,
+                "until": (today + timedelta(days=3)).isoformat(),
+                "tz": "UTC",
+            },
+        ).json()
+        assert {row["id"]: row["total_tokens"] for row in future_rows}[bob.id] == 0
+
+    def test_leaderboard_rejects_bad_range_params(
+        self, user_client: TestClient
+    ) -> None:
+        """Invalid timezone, malformed dates, and a reversed range are 400s."""
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={
+                    "since": "2026-11-01",
+                    "until": "2026-12-01",
+                    "tz": "Not/AZone",
+                },
+            ).status_code
+            == 400
+        )
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={"since": "2026-13-01", "until": "2026-12-01"},
+            ).status_code
+            == 400
+        )
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={"since": "2026-12-01", "until": "2026-11-01"},
+            ).status_code
+            == 400
+        )
+
 
 class TestConfigDownload:
     def test_download_renders_harness_config_with_token(

@@ -719,6 +719,50 @@ h1 {
 
 .setup-form input[type="text"]::placeholder { color: var(--disabled); }
 
+/* Leaderboard date filter bar (RFE #299). */
+.board-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.filter-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.filter-group label {
+  font-size: 0.75rem;
+  color: var(--text-light);
+  margin: 0;
+}
+
+/* Selected filter = the hover look: --text is dark in light theme and light
+   in dark theme (RFE #299). */
+.filter-btn[aria-pressed="true"] {
+  background: var(--bg);
+  border-color: var(--text);
+  color: var(--text);
+}
+
+.board-filters input[type="date"] {
+  padding: 0.35rem 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.board-filters input[type="date"]:disabled {
+  opacity: 0.6;
+}
+
 .setup-form input[type="text"]:focus {
   outline: none;
   border-color: var(--primary);
