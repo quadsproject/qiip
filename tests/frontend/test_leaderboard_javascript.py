@@ -1214,12 +1214,13 @@ def test_month_picker_stays_in_lockstep_with_the_fetched_bounds() -> None:
 
 def test_unsupported_timezone_name_falls_back_to_utc_without_dying() -> None:
     """A browser-rejected zone (e.g. localtime, if ever offered) must not
-    freeze the board: the fetch still happens on UTC bounds (PR #300)."""
+    freeze the board: the fetch still happens, degraded to UTC and with
+    the name dropped so the server keeps UTC interpretation (PR #300)."""
     since, until = _month_bounds()
     result = _run([_user(1, "Bo", 10)], filter_action="bad-tz")
 
     assert result["filter"]["fetches"][-1] == (
-        f"/onboarding/leaderboard?since={since}&until={until}&tz=localtime"
+        f"/onboarding/leaderboard?since={since}&until={until}"
     )
 
 

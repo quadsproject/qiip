@@ -1511,6 +1511,13 @@ class TestLeaderboard:
             ).status_code
             == 400
         )
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={"since": "9999-12-30", "until": "9999-12-31"},
+            ).status_code
+            == 400
+        )
 
 
 class TestConfigDownload:

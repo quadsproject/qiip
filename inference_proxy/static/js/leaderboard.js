@@ -332,9 +332,9 @@
   }
 
   function tzDateParts(tz) {
-    // The current calendar date in the given IANA zone, as year/month parts.
-    // Browsers reject junk names a server tzdata might still list (e.g.
-    // "localtime"); fall back to UTC so the board keeps working.
+    // The current calendar date in the given IANA zone, as year/month parts,
+    // or null when the browser rejects the name (e.g. "localtime"); callers
+    // then degrade to UTC.
     try {
       const parts = new Intl.DateTimeFormat("en-CA", {
         timeZone: tz,
@@ -346,8 +346,7 @@
       parts.forEach((part) => { map[part.type] = part.value; });
       return { year: Number(map.year), month: Number(map.month) };
     } catch {
-      const now = new Date();
-      return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+      return null;
     }
   }
 
@@ -357,12 +356,17 @@
   }
 
   function monthBounds(tz) {
-    const { year, month } = tzDateParts(tz);
+    const parts = tzDateParts(tz) || tzDateParts("UTC");
     return {
-      since: year + "-" + pad2(month) + "-01",
+      since: parts.year + "-" + pad2(parts.month) + "-01",
       // To = last included day: the endpoint treats `until` as inclusive
       // and adds one day, so this keeps the month exactly calendar-scoped.
-      until: year + "-" + pad2(month) + "-" + pad2(daysInMonth(year, month)),
+      until:
+        parts.year +
+        "-" +
+        pad2(parts.month) +
+        "-" +
+        pad2(daysInMonth(parts.year, parts.month)),
     };
   }
 
@@ -371,6 +375,9 @@
     if (include) params.set("include_admins", "1");
     const start = $("range-start");
     const end = $("range-end");
+    // A browser-rejected zone degrades to UTC: monthBounds falls back, and
+    // the name is dropped so the server cannot interpret UTC bounds in it.
+    const zoneOk = tzDateParts(filterTz) !== null;
     if (filterMode === FILTER_RANGE && start.value && end.value) {
       params.set("since", start.value);
       params.set("until", end.value);
@@ -383,7 +390,7 @@
       params.set("since", bounds.since);
       params.set("until", bounds.until);
     }
-    if (filterMode !== FILTER_ALL) params.set("tz", filterTz);
+    if (filterMode !== FILTER_ALL && zoneOk) params.set("tz", filterTz);
     const query = params.toString();
     return query ? "/onboarding/leaderboard?" + query : "/onboarding/leaderboard";
   }
