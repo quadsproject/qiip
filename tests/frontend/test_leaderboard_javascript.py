@@ -442,6 +442,7 @@ vm.runInContext(source, sandbox);
     rangeStart: byId("range-start").value,
     rangeEnd: byId("range-end").value,
     tz: byId("filter-tz").value,
+    tzDisabled: byId("filter-tz").disabled,
     pressed: ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     }),
@@ -455,6 +456,7 @@ vm.runInContext(source, sandbox);
     }).map(function (call) { return call.url; });
     filterLog.rangeStart = byId("range-start").value;
     filterLog.rangeEnd = byId("range-end").value;
+    filterLog.tzDisabled = byId("filter-tz").disabled;
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
@@ -475,10 +477,27 @@ vm.runInContext(source, sandbox);
     filterLog.rangeStart = byId("range-start").value;
     filterLog.rangeEnd = byId("range-end").value;
     filterLog.tz = byId("filter-tz").value;
+    filterLog.tzDisabled = byId("filter-tz").disabled;
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
     filterLog.toasts = toasts.slice();
+  } else if (FILTER_ACTION === "rollover") {
+    // A page left open across a month rollover: the picker shows stale
+    // bounds until the next fetch refreshes it from the fetched bounds.
+    byId("range-start").value = "2000-01-01";
+    byId("range-end").value = "2000-01-02";
+    byId("token-form").listeners.submit({ preventDefault: function () {} });
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.tzDisabled = byId("filter-tz").disabled;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
   }
 
   process.stdout.write(JSON.stringify({
@@ -1133,6 +1152,7 @@ def test_current_month_is_the_default_view_and_limits_the_fetch() -> None:
     assert result["filter"]["rangeStart"] == since
     assert result["filter"]["rangeEnd"] == until
     assert result["filter"]["tz"] == "UTC"
+    assert result["filter"]["tzDisabled"] is False
     assert result["users"] == ["Bo (you)"]
 
 
@@ -1143,6 +1163,8 @@ def test_all_button_switches_to_all_time_and_clears_the_picker() -> None:
     assert result["filter"]["pressed"] == ["true", "false", "false"]
     assert result["filter"]["rangeStart"] == ""
     assert result["filter"]["rangeEnd"] == ""
+    # Without a range the zone control has nothing to affect (PR #300).
+    assert result["filter"]["tzDisabled"] is True
 
 
 def test_date_range_and_timezone_drive_the_request() -> None:
@@ -1154,3 +1176,16 @@ def test_date_range_and_timezone_drive_the_request() -> None:
     last = result["filter"]["fetches"][-1]
     assert "since=2026-11-01&until=2026-11-30" in last
     assert last.endswith("&tz=America%2FNew_York")
+
+
+def test_month_picker_stays_in_lockstep_with_the_fetched_bounds() -> None:
+    """A stale picker (page left open across a month rollover) is refreshed
+    from the same bounds the next fetch uses (PR #300)."""
+    since, until = _month_bounds()
+    result = _run([_user(1, "Bo", 10)], filter_action="rollover")
+
+    assert result["filter"]["rangeStart"] == since
+    assert result["filter"]["rangeEnd"] == until
+    assert result["filter"]["fetches"][-1] == (
+        f"/onboarding/leaderboard?since={since}&until={until}&tz=UTC"
+    )
