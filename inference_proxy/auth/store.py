@@ -115,6 +115,7 @@ CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_usage_user ON usage(user_id);
 CREATE INDEX IF NOT EXISTS idx_usage_token ON usage(token_id);
 CREATE INDEX IF NOT EXISTS idx_usage_user_created ON usage(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_usage_created ON usage(created_at);
 -- The one-active agent-config key per user index is created in _migrate()
 -- AFTER duplicate active rows are revoked, so pre-index databases reopen
 -- cleanly (see the migration below).
@@ -421,6 +422,12 @@ class AuthStore:
         self._conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_user_active_personal "
             "ON tokens(user_id) WHERE revoked = 0 AND purpose = 'personal'"
+        )
+        # The leaderboard range filter scans usage by created_at alone; the
+        # user_id-led index cannot serve an unconstrained range, so older
+        # databases get the standalone index added here (RFE #299).
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_usage_created ON usage(created_at)"
         )
 
     def close(self) -> None:
