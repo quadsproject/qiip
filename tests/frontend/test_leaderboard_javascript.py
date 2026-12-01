@@ -187,11 +187,14 @@ const sandbox = {
     // leaderboard URL (All, Date Range, degraded bad-tz, tz-only) is
     // answered with the same fixture rows so the filter tests exercise
     // the full request-to-render path instead of 404 error toasts.
-    // The widen URL must keep its payload: undefined there is what the
-    // failure-path tests rely on (PR #300).
+    // Any widened fetch (include_admins=1, with or without range/zone
+    // params) keeps the undefined payload the failure-path tests rely
+    // on, whatever its exact query string (PR #300).
+    const isWiden = url.indexOf("/onboarding/leaderboard") === 0
+      && url.indexOf("include_admins=1") !== -1;
     const body = (url in payloads)
       ? payloads[url]
-      : (url.indexOf("/onboarding/leaderboard") === 0 && url !== WIDE_URL
+      : (url.indexOf("/onboarding/leaderboard") === 0 && !isWiden
           ? LEADERBOARD_ROWS
           : undefined);
     const plainIndex = calls.filter(function (call) {
