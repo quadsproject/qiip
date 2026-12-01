@@ -1368,6 +1368,18 @@ class TestLeaderboard:
         assert local.get("/onboarding/leaderboard").status_code == 200
         assert TestClient(app).get("/onboarding/leaderboard").status_code == 401
 
+    def test_timezone_dropdown_offers_only_browser_valid_names(
+        self, user_client: TestClient
+    ) -> None:
+        """Feed offers only zone identifiers browsers accept: the junk
+        entries Fedora tzdata ships (Factory, localtime) are pruned
+        (PR #300)."""
+        html = user_client.get("/leaderboard").text
+        assert 'value="localtime"' not in html
+        assert 'value="Factory"' not in html
+        assert 'value="UTC"' in html
+        assert 'value="America/New_York"' in html
+
     def test_leaderboard_scopes_usage_to_a_date_range(
         self, user_client: TestClient, auth_store: AuthStore
     ) -> None:
