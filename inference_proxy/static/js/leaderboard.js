@@ -333,15 +333,22 @@
 
   function tzDateParts(tz) {
     // The current calendar date in the given IANA zone, as year/month parts.
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date());
-    const map = {};
-    parts.forEach((part) => { map[part.type] = part.value; });
-    return { year: Number(map.year), month: Number(map.month) };
+    // Browsers reject junk names a server tzdata might still list (e.g.
+    // "localtime"); fall back to UTC so the board keeps working.
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(new Date());
+      const map = {};
+      parts.forEach((part) => { map[part.type] = part.value; });
+      return { year: Number(map.year), month: Number(map.month) };
+    } catch {
+      const now = new Date();
+      return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+    }
   }
 
   function daysInMonth(year, month) {
@@ -364,7 +371,7 @@
     if (include) params.set("include_admins", "1");
     const start = $("range-start");
     const end = $("range-end");
-    if (filterMode === FILTER_RANGE) {
+    if (filterMode === FILTER_RANGE && start.value && end.value) {
       params.set("since", start.value);
       params.set("until", end.value);
     } else if (filterMode === FILTER_MONTH) {
