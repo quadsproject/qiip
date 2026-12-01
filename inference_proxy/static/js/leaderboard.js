@@ -315,6 +315,120 @@
   }
 
   // ------------------------------------------------------------------
+  // Date filters (RFE #299)
+  // ------------------------------------------------------------------
+  // Modes: all-time, current calendar month (the default view), or an
+  // explicit date range; every mode is evaluated in the selected IANA
+  // timezone, so the month/range bounds shift with the zone.
+
+  const FILTER_ALL = "all";
+  const FILTER_MONTH = "month";
+  const FILTER_RANGE = "range";
+  let filterMode = FILTER_MONTH;
+  let filterTz = "UTC";
+
+  function pad2(n) {
+    return String(n).padStart(2, "0");
+  }
+
+  function tzDateParts(tz) {
+    // The current calendar date in the given IANA zone, as year/month parts.
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const map = {};
+    parts.forEach((part) => { map[part.type] = part.value; });
+    return { year: Number(map.year), month: Number(map.month) };
+  }
+
+  function monthBounds(tz) {
+    const { year, month } = tzDateParts(tz);
+    const endYear = month === 12 ? year + 1 : year;
+    const endMonth = month === 12 ? 1 : month + 1;
+    return {
+      since: year + "-" + pad2(month) + "-01",
+      until: endYear + "-" + pad2(endMonth) + "-01",
+    };
+  }
+
+  function leaderboardUrl(include) {
+    const params = new URLSearchParams();
+    if (include) params.set("include_admins", "1");
+    if (filterMode === FILTER_RANGE) {
+      params.set("since", $("range-start").value);
+      params.set("until", $("range-end").value);
+    } else if (filterMode === FILTER_MONTH) {
+      const bounds = monthBounds(filterTz);
+      params.set("since", bounds.since);
+      params.set("until", bounds.until);
+    }
+    if (filterMode !== FILTER_ALL) params.set("tz", filterTz);
+    const query = params.toString();
+    return query ? "/onboarding/leaderboard?" + query : "/onboarding/leaderboard";
+  }
+
+  function setFilterMode(mode) {
+    filterMode = mode;
+    ["all", "month", "range"].forEach((name) => {
+      const button = $("filter-" + name);
+      if (button) button.setAttribute("aria-pressed", String(name === mode));
+    });
+    const start = $("range-start");
+    const end = $("range-end");
+    const editable = mode === FILTER_RANGE;
+    if (start) start.disabled = !editable;
+    if (end) end.disabled = !editable;
+    if (mode === FILTER_MONTH) {
+      // The picker always mirrors the active selection (RFE #299): Current
+      // Month keeps it showing that month's bounds.
+      const bounds = monthBounds(filterTz);
+      if (start) start.value = bounds.since;
+      if (end) end.value = bounds.until;
+    } else if (mode === FILTER_ALL) {
+      if (start) start.value = "";
+      if (end) end.value = "";
+    }
+  }
+
+  async function applyFilters() {
+    // Date Range must not fetch until both bounds are picked.
+    if (filterMode === FILTER_RANGE) {
+      const start = $("range-start");
+      const end = $("range-end");
+      if (!start || !end || !start.value || !end.value) return;
+    }
+    try {
+      await loadLeaderboard();
+    } catch (err) {
+      showToast("Could not update the leaderboard: " + err.message, "error");
+    }
+  }
+
+  function wireFilters() {
+    ["all", "month", "range"].forEach((name) => {
+      const button = $("filter-" + name);
+      if (button) button.addEventListener("click", async () => {
+        setFilterMode(name);
+        await applyFilters();
+      });
+    });
+    const start = $("range-start");
+    const end = $("range-end");
+    const tz = $("filter-tz");
+    if (start) start.addEventListener("change", applyFilters);
+    if (end) end.addEventListener("change", applyFilters);
+    if (tz) tz.addEventListener("change", async () => {
+      filterTz = tz.value;
+      // Refresh the picker so it shows the range the new zone implies.
+      if (filterMode === FILTER_MONTH) setFilterMode(FILTER_MONTH);
+      await applyFilters();
+    });
+  }
+
+  // ------------------------------------------------------------------
   // Loading
   // ------------------------------------------------------------------
 
@@ -358,9 +472,7 @@
     const request = ++leaderboardRequest;
     const include = $("include-admins");
     const wanted = !!(include && include.checked);
-    const url = wanted
-      ? "/onboarding/leaderboard?include_admins=1"
-      : "/onboarding/leaderboard";
+    const url = leaderboardUrl(wanted);
     let rows;
     try {
       rows = await api("GET", url);
@@ -382,6 +494,9 @@
 
   async function init() {
     enableTableSort();
+    // Current Month is the default view on entry (RFE #299).
+    setFilterMode(FILTER_MONTH);
+    wireFilters();
     const includeToggle = $("include-admins");
     if (includeToggle) {
       includeToggle.addEventListener("change", async () => {

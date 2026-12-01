@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from contextlib import suppress
+from datetime import timedelta
 from pathlib import Path
 from typing import TypedDict
 
@@ -1531,3 +1532,35 @@ class TestIssuerScopedUsers:
             assert store._table_exists("users_new") is False
         finally:
             store.close()
+
+
+def test_list_leaderboard_scopes_usage_to_a_date_range(
+    auth_store: AuthStore,
+) -> None:
+    """The usage sums honor the inclusive/exclusive UTC bounds (RFE #299)."""
+    user = auth_store.upsert_google_user(
+        google_sub="sub-range",
+        email="range@example.com",
+        name="Range",
+        picture="",
+    )
+    token = auth_store.create_token(user.id, "range-ci")
+    auth_store.record_usage(
+        user_id=user.id,
+        token_id=token.id,
+        model="model-a",
+        endpoint="/v1/chat/completions",
+        total_tokens=4321,
+    )
+    today = _utcnow().date()
+
+    in_range = auth_store.list_leaderboard(
+        since=today.isoformat(), until=(today + timedelta(days=1)).isoformat()
+    )
+    out_range = auth_store.list_leaderboard(
+        since=(today + timedelta(days=2)).isoformat(),
+        until=(today + timedelta(days=3)).isoformat(),
+    )
+
+    assert {row.id: row.total_tokens for row in in_range}[user.id] == 4321
+    assert {row.id: row.total_tokens for row in out_range}[user.id] == 0

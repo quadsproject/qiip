@@ -1174,7 +1174,11 @@ class AuthStore:
         ]
 
     def list_leaderboard(
-        self, *, include_admins: bool = False
+        self,
+        *,
+        include_admins: bool = False,
+        since: str | None = None,
+        until: str | None = None,
     ) -> list[LeaderboardEntry]:
         """Return users with token and usage counts, usage-first.
 
@@ -1182,8 +1186,20 @@ class AuthStore:
         stay out of the user-facing leaderboard (RFE #156). ``include_admins``
         widens the set for admin viewers who opt in (RFE #271); callers gate
         that on the viewer role, never on the client.
+
+        ``since``/``until`` scope every usage sum to ``usage.created_at``
+        in UTC (inclusive lower / exclusive upper bound, always paired by
+        the endpoint); None leaves that side unbounded (RFE #299).
         """
         with self._lock:
+            where = ""
+            params: list[str] = []
+            if since is not None:
+                where += " AND created_at >= ?"
+                params.append(since)
+            if until is not None:
+                where += " AND created_at < ?"
+                params.append(until)
             rows = self._conn.execute(
                 """
                 SELECT u.id, u.email, u.name,
@@ -1192,21 +1208,31 @@ class AuthStore:
                        (SELECT COUNT(*) FROM tokens t
                           WHERE t.user_id = u.id AND t.revoked = 0)
                            AS active_token_count,
-                       COALESCE((SELECT SUM(request_count) FROM usage w
-                                   WHERE w.user_id = u.id), 0) AS request_count,
-                       COALESCE((SELECT SUM(prompt_tokens) FROM usage w
-                                   WHERE w.user_id = u.id), 0) AS prompt_tokens,
-                       COALESCE((SELECT SUM(completion_tokens) FROM usage w
-                                   WHERE w.user_id = u.id), 0) AS completion_tokens,
-                       COALESCE((SELECT SUM(total_tokens) FROM usage w
-                                   WHERE w.user_id = u.id), 0) AS total_tokens
+                       COALESCE(w.request_count, 0) AS request_count,
+                       COALESCE(w.prompt_tokens, 0) AS prompt_tokens,
+                       COALESCE(w.completion_tokens, 0) AS completion_tokens,
+                       COALESCE(w.total_tokens, 0) AS total_tokens
                   FROM users u
+                  LEFT JOIN (
+                       SELECT user_id,
+                              SUM(request_count) AS request_count,
+                              SUM(prompt_tokens) AS prompt_tokens,
+                              SUM(completion_tokens) AS completion_tokens,
+                              SUM(total_tokens) AS total_tokens
+                         FROM usage
+                        WHERE 1 = 1
+                        """
+                + where
+                + """
+                        GROUP BY user_id
+                  ) w ON w.user_id = u.id
                 """
                 + ("" if include_admins else " WHERE u.is_admin = 0")
                 + """
-                 ORDER BY total_tokens DESC, request_count DESC,
+                 ORDER BY w.total_tokens DESC, w.request_count DESC,
                           u.created_at ASC, u.id ASC
-                """
+                """,
+                params,
             ).fetchall()
         return [
             LeaderboardEntry(
