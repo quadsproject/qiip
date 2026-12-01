@@ -655,9 +655,7 @@ async def leaderboard(
     """
     include = include_admins and viewer_role(request, settings) == "admin"
     if (since is None) != (until is None):
-        raise HTTPException(
-            400, detail="since and until must be provided together"
-        )
+        raise HTTPException(400, detail="since and until must be provided together")
     since_iso = until_iso = None
     if since is not None or until is not None:
         try:
