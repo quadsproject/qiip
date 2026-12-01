@@ -362,11 +362,17 @@
   function leaderboardUrl(include) {
     const params = new URLSearchParams();
     if (include) params.set("include_admins", "1");
+    const start = $("range-start");
+    const end = $("range-end");
     if (filterMode === FILTER_RANGE) {
-      params.set("since", $("range-start").value);
-      params.set("until", $("range-end").value);
+      params.set("since", start.value);
+      params.set("until", end.value);
     } else if (filterMode === FILTER_MONTH) {
+      // Refresh the picker from the same bounds the fetch uses, so a month
+      // rollover in the selected zone cannot leave it showing a stale month.
       const bounds = monthBounds(filterTz);
+      if (start) start.value = bounds.since;
+      if (end) end.value = bounds.until;
       params.set("since", bounds.since);
       params.set("until", bounds.until);
     }
@@ -383,9 +389,12 @@
     });
     const start = $("range-start");
     const end = $("range-end");
+    const tz = $("filter-tz");
     const editable = mode === FILTER_RANGE;
     if (start) start.disabled = !editable;
     if (end) end.disabled = !editable;
+    // All mode sends no range, so the zone control has nothing to affect.
+    if (tz) tz.disabled = mode === FILTER_ALL;
     if (mode === FILTER_MONTH) {
       // The picker always mirrors the active selection (RFE #299): Current
       // Month keeps it showing that month's bounds.
