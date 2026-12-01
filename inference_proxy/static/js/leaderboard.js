@@ -344,13 +344,18 @@
     return { year: Number(map.year), month: Number(map.month) };
   }
 
+  function daysInMonth(year, month) {
+    // month is 1-based; Date.UTC(y, m, 0) is the last day of month m.
+    return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  }
+
   function monthBounds(tz) {
     const { year, month } = tzDateParts(tz);
-    const endYear = month === 12 ? year + 1 : year;
-    const endMonth = month === 12 ? 1 : month + 1;
     return {
       since: year + "-" + pad2(month) + "-01",
-      until: endYear + "-" + pad2(endMonth) + "-01",
+      // To = last included day: the endpoint treats `until` as inclusive
+      // and adds one day, so this keeps the month exactly calendar-scoped.
+      until: year + "-" + pad2(month) + "-" + pad2(daysInMonth(year, month)),
     };
   }
 

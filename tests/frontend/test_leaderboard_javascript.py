@@ -10,6 +10,7 @@ shows the note explaining why it cannot be copied or downloaded.
 
 from __future__ import annotations
 
+import calendar
 import json
 import os
 import shutil
@@ -139,9 +140,8 @@ function monthBoundsUtc() {
   const p = function (n) { return String(n).padStart(2, "0"); };
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth() + 1;
-  const endYear = month === 12 ? year + 1 : year;
-  const endMonth = month === 12 ? 1 : month + 1;
-  return { since: year + "-" + p(month) + "-01", until: endYear + "-" + p(endMonth) + "-01" };
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return { since: year + "-" + p(month) + "-01", until: year + "-" + p(month) + "-" + p(last) };
 }
 const _MONTH = monthBoundsUtc();
 const PLAIN_URL = "/onboarding/leaderboard?since=" + _MONTH.since + "&until=" + _MONTH.until + "&tz=UTC";
@@ -1110,14 +1110,13 @@ def test_delete_still_sits_in_the_actions_cell() -> None:
 
 
 def _month_bounds() -> tuple[str, str]:
-    """Current calendar month in UTC as (since, until), mirroring the page."""
+    """Current calendar month in UTC as (since, last day), mirroring the page
+    (RFE #299)."""
     now = datetime.now(UTC)
-    end_year, end_month = (
-        (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
-    )
+    last = calendar.monthrange(now.year, now.month)[1]
     return (
         f"{now.year}-{now.month:02d}-01",
-        f"{end_year}-{end_month:02d}-01",
+        f"{now.year}-{now.month:02d}-{last:02d}",
     )
 
 
