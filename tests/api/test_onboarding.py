@@ -1394,7 +1394,7 @@ class TestLeaderboard:
             "/onboarding/leaderboard",
             params={
                 "since": today.isoformat(),
-                "until": (today + timedelta(days=1)).isoformat(),
+                "until": today.isoformat(),
                 "tz": "UTC",
             },
         ).json()
@@ -1413,10 +1413,57 @@ class TestLeaderboard:
         ).json()
         assert {row["id"]: row["total_tokens"] for row in future_rows}[bob.id] == 0
 
+    def test_leaderboard_scopes_dates_in_the_requested_timezone(
+        self, user_client: TestClient, auth_store: AuthStore
+    ) -> None:
+        """A non-UTC zone shifts the day boundaries: 2026-11-01T02:30Z is
+        Oct 31 22:30 EDT (outside Nov 1 America/New_York) but inside Nov 1
+        UTC, while 05:00Z is Nov 1 01:00 EDT (inside both)."""
+        bob = auth_store.upsert_google_user(
+            google_sub="sub-bob-tz",
+            email="bob-tz@example.com",
+            name="Bob Tz",
+            picture="",
+        )
+        bob_token = auth_store.create_token(bob.id, "bob-tz-ci")
+        for created_at, total in (
+            ("2026-11-01T02:30:00+00:00", 1000),
+            ("2026-11-01T05:00:00+00:00", 500),
+        ):
+            auth_store._conn.execute(
+                "INSERT INTO usage (user_id, token_id, model, endpoint,"
+                " request_count, prompt_tokens, completion_tokens,"
+                " total_tokens, created_at)"
+                " VALUES (?, ?, ?, ?, 1, 500, 500, ?, ?)",
+                (
+                    bob.id,
+                    bob_token.id,
+                    MODEL_A,
+                    "/v1/chat/completions",
+                    total,
+                    created_at,
+                ),
+            )
+        auth_store._conn.commit()
+
+        params = {"since": "2026-11-01", "until": "2026-11-02"}
+        utc = user_client.get(
+            "/onboarding/leaderboard", params={**params, "tz": "UTC"}
+        ).json()
+        ny = user_client.get(
+            "/onboarding/leaderboard",
+            params={**params, "tz": "America/New_York"},
+        ).json()
+        by_id = {row["id"]: row["total_tokens"] for row in utc}
+        assert by_id[bob.id] == 1500
+        by_id_ny = {row["id"]: row["total_tokens"] for row in ny}
+        assert by_id_ny[bob.id] == 500
+
     def test_leaderboard_rejects_bad_range_params(
         self, user_client: TestClient
     ) -> None:
-        """Invalid timezone, malformed dates, and a reversed range are 400s."""
+        """Invalid timezone, malformed dates, a reversed range, and
+        one-sided ranges are 400s."""
         assert (
             user_client.get(
                 "/onboarding/leaderboard",
@@ -1439,6 +1486,20 @@ class TestLeaderboard:
             user_client.get(
                 "/onboarding/leaderboard",
                 params={"since": "2026-12-01", "until": "2026-11-01"},
+            ).status_code
+            == 400
+        )
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={"since": "2026-11-01"},
+            ).status_code
+            == 400
+        )
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={"until": "2026-11-01"},
             ).status_code
             == 400
         )
