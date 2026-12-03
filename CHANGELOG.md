@@ -2,6 +2,46 @@
 
 <!-- version list -->
 
+## v0.3.0-dev.1 (2026-12-03)
+
+### Bug Fixes
+
+- 400 on date overflow and drop rejected timezone names
+  ([`da222b4`](https://github.com/quadsproject/qiip/commit/da222b4b2e36d484c10ead980e531a634fba2202))
+
+- Disable timezone in All mode and keep the month picker fresh
+  ([`558bad2`](https://github.com/quadsproject/qiip/commit/558bad2fd97e8434e691dbb44765a3e4f7115a05))
+
+- Leaderboard month range, created_at index, and strict bounds
+  ([`5c398b0`](https://github.com/quadsproject/qiip/commit/5c398b0984529b0c1771a870fc32d664b2bd575b))
+
+- Prune browser-invalid timezones and drop empty range bounds
+  ([`aa9b204`](https://github.com/quadsproject/qiip/commit/aa9b204abe9344edcff3f5f05865c8c5fc4d25ba))
+
+### Chores
+
+- Refresh uv.lock after version bump
+  ([`52054a4`](https://github.com/quadsproject/qiip/commit/52054a4a421468f5c361b799e323773492d136d3))
+
+### Code Style
+
+- Collapse one-line raise to satisfy ruff format
+  ([`f842492`](https://github.com/quadsproject/qiip/commit/f8424920bb4109dfad6cd5a81f95398ae6badccc))
+
+### Features
+
+- Add date range filtering to the leaderboard
+  ([`b1b8472`](https://github.com/quadsproject/qiip/commit/b1b84720f95a4d80e70d059e4045b1b3ba55191f))
+
+### Testing
+
+- Key the mock widen exclusion on the include_admins param
+  ([`4231ffe`](https://github.com/quadsproject/qiip/commit/4231ffe712217e38255c18f5f89f0c1b42185fbc))
+
+- Serve filtered URLs so filter tests exercise full rendering
+  ([`4444231`](https://github.com/quadsproject/qiip/commit/4444231824f431341fe42b5d893b39c8aabe5972))
+
+
 ## v0.2.1-dev.1 (2026-12-03)
 
 ### Bug Fixes
