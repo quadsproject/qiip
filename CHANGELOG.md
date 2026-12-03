@@ -2,6 +2,44 @@
 
 <!-- version list -->
 
+## v0.2.1-dev.1 (2026-12-03)
+
+### Bug Fixes
+
+- Finish the chat-to-profile token flow and help links
+  ([`e72ed6b`](https://github.com/quadsproject/qiip/commit/e72ed6b3a23886047669eee3cdcae60636d7b34e))
+
+- Hide the personal token option for trust-list viewers
+  ([`8749857`](https://github.com/quadsproject/qiip/commit/8749857b31dbfb5579c132c79d97f43fa1720d5d))
+
+- Hide the pin picker for personal tokens on profile
+  ([`28f0a4e`](https://github.com/quadsproject/qiip/commit/28f0a4edd7343570128a64538111220c0dd09b54))
+
+- Keep the profile Create button anchored when pinning hides
+  ([`adb1a26`](https://github.com/quadsproject/qiip/commit/adb1a264bcade252a7834009d3c170041b7a6f28))
+
+- Keep trust-list playground and explain personal replacement
+  ([`1631e81`](https://github.com/quadsproject/qiip/commit/1631e818369a0fa27ec3da023a95a9c006b411b0))
+
+- Let admins chat on a personal token, offer one if missing
+  ([`2bee691`](https://github.com/quadsproject/qiip/commit/2bee6919effe080d817f0a1fe657eb4cdb0fcc08))
+
+### Documentation
+
+- Cover legacy-token admins and refresh chat notes
+  ([`5ae0d2e`](https://github.com/quadsproject/qiip/commit/5ae0d2e23f03f51ac8d4a705cb57b71a5fdf0aa1))
+
+### Refactoring
+
+- Derive the personal token option on the server
+  ([`b0bca8f`](https://github.com/quadsproject/qiip/commit/b0bca8f941061274b70fb7994097075035472749))
+
+### Testing
+
+- Make the personal option precedence case directional
+  ([`4b34252`](https://github.com/quadsproject/qiip/commit/4b34252b38c8a25fff13642362804598e6b8b81d))
+
+
 ## v0.2.0 (2026-10-28)
 
 ### Bug Fixes
