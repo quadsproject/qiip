@@ -578,6 +578,7 @@ vm.runInContext(source, sandbox);
     }).map(function (call) { return call.url; });
     filterLog.rangeStart = byId("range-start").value;
     filterLog.rangeEnd = byId("range-end").value;
+    filterLog.tz = byId("filter-tz").value;
     filterLog.pressed = ["all", "month", "range"].map(function (id) {
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
@@ -1350,4 +1351,6 @@ def test_failed_first_load_keeps_the_pickers_on_the_mode() -> None:
     assert result["filter"]["pressed"] == ["false", "true", "false"]
     assert result["filter"]["rangeStart"] == since
     assert result["filter"]["rangeEnd"] == until
+    # The zone select is restored to the rendered default too.
+    assert result["filter"]["tz"] == "UTC"
     assert not _no_error_toasts(result["filter"]["toasts"])
