@@ -546,8 +546,9 @@ vm.runInContext(source, sandbox);
     filterLog.users = users();
     filterLog.toasts = toasts.slice();
   } else if (FILTER_ACTION === "fail-range") {
-    // A rejected range (reversed dates) is answered 404: the controls must
-    // return to the last rendered scope (issue #302).
+    // The harness fakes a server rejection with a 404 for the reversed-
+    // range URL: the controls must return to the last rendered scope
+    // (issue #302).
     byId("filter-range").click();
     await new Promise(function (resolve) { setTimeout(resolve, 10); });
     byId("range-start").value = "2026-12-01";
@@ -564,6 +565,22 @@ vm.runInContext(source, sandbox);
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
     filterLog.users = users();
+    filterLog.toasts = toasts.slice();
+  } else if (FILTER_ACTION === "fail-first") {
+    // The init load failed, so no scope has rendered: a failed filter
+    // change must still leave the pickers mirroring the mode instead of
+    // clearing them (PR #305 review).
+    byId("filter-tz").value = "America/New_York";
+    byId("filter-tz").listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
     filterLog.toasts = toasts.slice();
   }
 
@@ -1314,4 +1331,23 @@ def test_failed_filter_fetch_restores_the_rendered_controls() -> None:
     assert result["filter"]["rangeEnd"] == until
     assert result["filter"]["users"] == ["Bo (you)"]
     # The failure is reported, not silently swallowed.
+    assert not _no_error_toasts(result["filter"]["toasts"])
+
+
+def test_failed_first_load_keeps_the_pickers_on_the_mode() -> None:
+    """No render ever succeeded: a failed filter change must leave the
+    pickers mirroring Current Month instead of clearing them
+    (PR #305 review)."""
+    since, until = _month_bounds()
+    result = _run(
+        [_user(1, "Bo", 10)],
+        filter_action="fail-first",
+        fail_first_plain=True,
+        fail_filtered=True,
+        no_interaction=True,
+    )
+
+    assert result["filter"]["pressed"] == ["false", "true", "false"]
+    assert result["filter"]["rangeStart"] == since
+    assert result["filter"]["rangeEnd"] == until
     assert not _no_error_toasts(result["filter"]["toasts"])

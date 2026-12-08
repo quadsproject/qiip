@@ -438,9 +438,13 @@
       const start = $("range-start");
       const end = $("range-end");
       const tz = $("filter-tz");
-      if (start) start.value = renderedSince;
-      if (end) end.value = renderedUntil;
       if (tz) tz.value = renderedTz;
+      // Before the first render there is no scope to restore; keep the
+      // pickers mirroring the mode setFilterMode just filled.
+      if (renderedRequest > 0) {
+        if (start) start.value = renderedSince;
+        if (end) end.value = renderedUntil;
+      }
       showToast("Could not update the leaderboard: " + err.message, "error");
     }
   }
