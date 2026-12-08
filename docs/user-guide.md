@@ -88,6 +88,13 @@ token.
 The `Leaderboard` link in the header opens `/leaderboard`, a simple
 dashboard for signed-in users:
 
+The filter bar above the ranking controls the totals it shows. **Current
+Month** (the default) limits them to the current calendar month in the
+selected timezone, **All** shows all-time totals, and **Date Range** lets
+you pick a from and to date. The **Timezone** select (default UTC) chooses
+which days the month or range bounds land on. Current Month keeps the
+from/to picker showing that month; All clears it (RFE #299).
+
 Admins see the same ranking; the token sections below are for normal users,
 and admins manage their tokens on the profile page.
 

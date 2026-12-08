@@ -687,8 +687,13 @@ async def leaderboard(
                     raise HTTPException(
                         400, detail=f"date out of range: {raw!r}"
                     ) from None
-            inst = datetime.combine(day, time.min, tzinfo=zone)
-            return inst.astimezone(UTC).isoformat()
+            try:
+                inst = datetime.combine(day, time.min, tzinfo=zone)
+                return inst.astimezone(UTC).isoformat()
+            except OverflowError:
+                # e.g. since=0001-01-01 in a zone east of UTC, the min an
+                # HTML date input offers.
+                raise HTTPException(400, detail=f"date out of range: {raw!r}") from None
 
         since_iso = bound(since, day_after=False)
         until_iso = bound(until, day_after=True)

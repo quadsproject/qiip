@@ -61,7 +61,7 @@ Clients ──► NGINX ──► Inference Proxy  ──► vLLM Node A
 - **Google OAuth (SSO)** -- open `/profile` to sign in with a Google account (optional hosted-domain allowlist); sessions ride a signed cookie
 - **Local OAuth (opt-in)** -- a vendored toy OpenID Connect provider (`oidc-provider/`, test-only) plus the `auth.internal_oidc` plugin let a small install maintain a local user list instead of Google. Off by default; enabling it turns the sign-in page's **Local Admin** option into **Local Login** (no separate provider button; the OIDC flow stays reachable by direct link). User rows are keyed by (provider issuer, subject) so Google and local accounts coexist. See [Local OIDC provider](#local-oidc-provider-opt-in)
 - **Self-service onboarding** -- signed-in normal users land on `/start`: one question per screen (name a token, pick a coding tool, pick models) ending in a short-lived `curl ... | bash` line that writes the tool's config; returning users see their single token, its models, and a clipboard icon that copies the token. See [Self-service onboarding](#self-service-onboarding-start)
-- **Usage leaderboard** -- signed-in users get a simple dashboard at `/leaderboard`: every non-admin user ranked by token usage with an estimated premium-equivalent cost at the configured pricing model (admin rows are excluded by default; an admin viewer can opt in with the **Include admin users** checkbox, RFE #271). Normal users also get their own token manager there (copy the token with the clipboard icon next to its prefix, create replaces, delete revokes) and a per-harness config download with optional model and harness pickers; admins see the same ranking and manage their tokens on `/profile` (RFE #156, #247); every table on the token pages sorts by column
+- **Usage leaderboard** -- signed-in users get a simple dashboard at `/leaderboard`: every non-admin user ranked by token usage with an estimated premium-equivalent cost at the configured pricing model (admin rows are excluded by default; an admin viewer can opt in with the **Include admin users** checkbox, RFE #271). The ranking's default view is the current calendar month in UTC; the filter bar above it offers **All** (all-time), **Current Month** (the default), and **Date Range** with a from/to picker, plus a timezone select (RFE #299). Normal users also get their own token manager there (copy the token with the clipboard icon next to its prefix, create replaces, delete revokes) and a per-harness config download with optional model and harness pickers; admins see the same ranking and manage their tokens on `/profile` (RFE #156, #247); every table on the token pages sorts by column
 - **Per-token model scope** -- a token minted by the onboarding flow may only request the models chosen for it; other models are refused on `/v1` with `403 model_not_permitted`, and `/v1/models` lists only the token's models
 - **User API tokens** -- admin-role users can mint `qiip_...` bearer tokens on their profile page to call the `/v1` inference API; normal users own exactly one token, managed on `/start`. Tokens are stored as SHA-256 digests and can be revoked at any time
 - **Stable agent-config token** -- one derived per-user key (`agent-config`) is shared by every config download across servers and browsers; its raw value is derived from `auth.session_secret` + user + generation and never stored, so revoking it rotates the key embedded in already-downloaded configs (configuration downloads for admin-only servers require the Google session that can mint it)
@@ -271,20 +271,23 @@ the quick-start port with the shipped unit behind nginx gets 502s.
 ### Chat playground
 
 The `/chat` playground is for signed-in viewers; an anonymous visitor gets the
-sign-in page. Admins (admin role, the full-access trust list, or the local
-admin) have no personal token to reveal, so the page does not ask for one and
-they chat anonymously like any other API client. Every other signed-in user
-chats with their own token: the page reveals it through
-`POST /onboarding/token/reveal` (the endpoint the token Copy action uses)
-before every turn, so a token replaced in another `/start` tab is followed,
-and sends it on every `/v1` call with `X-Qiip-Require-Token: 1`, so a
-credential that no longer resolves is refused instead of billed as an
-anonymous request. Turns ask for streamed usage
+sign-in page. A signed-in user chats with their own personal token (admins
+included): the page reveals it through `POST /onboarding/token/reveal` before
+every turn, so a token replaced in another `/start` tab is followed, and sends
+it on every `/v1` call with `X-Qiip-Require-Token: 1`, so a credential that no
+longer resolves is refused instead of billed as an anonymous request. A
+signed-in admin who owns no personal token is told so and offered the profile
+token manager (`/profile#api-tokens`) instead of sending an unattributed
+request. Only the session-less local admin (HTTP Basic or the local-admin
+form) and the full-access trust list keep the anonymous playground, which
+sends no credential and therefore only works while `auth.enforce_api_tokens`
+is off. Turns ask for streamed usage
 (`stream_options.include_usage`), and each one is recorded against the
 revealed token (AUTH-04) and limited to the models that token may use. A
 reveal that fails (no token yet, a pre-onboarding token, or an error)
-disables the playground with the server's message and a pointer to `/start`,
-instead of falling back to unattributed anonymous calls.
+disables the playground with the server's message and a pointer that depends
+on the viewer: `/profile#api-tokens` for a signed-in admin, `/start` for a
+normal user.
 
 The playground saves its optional System Prompt in browser local
 storage and sends it to the backend as an OpenAI `system` message. Some model
@@ -447,7 +450,7 @@ Onboarding endpoints (signed-in normal users only; admin-role sessions get 403, 
 | `PUT` | `/onboarding/token/models` | Replace the token's model list (409 for tokens minted before this flow) |
 | `POST` | `/onboarding/setup-link` | Create a `/s/{id}` link for one coding tool; returns the ready-to-paste command and its expiry |
 | `POST` | `/onboarding/config` | Download the config file for one coding tool with the user's own token embedded; models outside the token's scope are added to it first |
-| `GET` | `/onboarding/leaderboard` | Non-admin users ranked by usage, each row carrying `estimated_cost_usd` at the configured pricing rates; admin rows are excluded by default but an admin viewer may opt in with `include_admins=1` (non-admin viewers cannot widen the set for themselves). Every authenticated viewer may read it, admin-role sessions, the local-admin session and HTTP Basic included |
+| `GET` | `/onboarding/leaderboard` | Non-admin users ranked by usage, each row carrying `estimated_cost_usd` at the configured pricing rates; admin rows are excluded by default but an admin viewer may opt in with `include_admins=1` (non-admin viewers cannot widen the set for themselves). `since`/`until` (YYYY-MM-DD, both or neither) scope the sums to that date range interpreted in `tz` (IANA name, default UTC); a bad zone, malformed or out-of-range date, or a reversed range is a 400 (RFE #299). Every authenticated viewer may read it, admin-role sessions, the local-admin session and HTTP Basic included |
 
 Admin-authenticated endpoints (HTTP Basic or admin-role session):
 

@@ -431,6 +431,16 @@
     try {
       await loadLeaderboard();
     } catch (err) {
+      // Restore the controls to the last rendered scope so a failed fetch
+      // cannot leave them on a mode the board does not show (issue #302).
+      filterTz = renderedTz;
+      setFilterMode(renderedMode);
+      const start = $("range-start");
+      const end = $("range-end");
+      const tz = $("filter-tz");
+      if (start) start.value = renderedSince;
+      if (end) end.value = renderedUntil;
+      if (tz) tz.value = renderedTz;
       showToast("Could not update the leaderboard: " + err.message, "error");
     }
   }
@@ -495,6 +505,13 @@
   let leaderboardRequest = 0;
   let renderedRequest = 0;
   let renderedInclude = false;
+  // The filter state the last successful render used, so a failed fetch
+  // can restore the controls to the scope the board actually shows
+  // (issue #302, same contract as renderedInclude).
+  let renderedMode = FILTER_MONTH;
+  let renderedSince = "";
+  let renderedUntil = "";
+  let renderedTz = "UTC";
 
   async function loadLeaderboard() {
     const request = ++leaderboardRequest;
@@ -513,6 +530,10 @@
     if (request < renderedRequest) return;
     renderedRequest = request;
     renderedInclude = wanted;
+    renderedMode = filterMode;
+    renderedSince = $("range-start").value;
+    renderedUntil = $("range-end").value;
+    renderedTz = filterTz;
     if (include) include.checked = wanted;
     $("last-updated").textContent = "Updated " + new Date().toLocaleTimeString();
     $("error-banner").textContent = "";
