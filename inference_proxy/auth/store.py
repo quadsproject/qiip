@@ -1249,7 +1249,8 @@ class AuthStore:
                 """
                 + ("" if include_admins else " WHERE u.is_admin = 0")
                 + """
-                 ORDER BY w.total_tokens DESC, w.request_count DESC,
+                 ORDER BY COALESCE(w.total_tokens, 0) DESC,
+                          COALESCE(w.request_count, 0) DESC,
                           u.created_at ASC, u.id ASC
                 """,
                 params,
@@ -1304,6 +1305,7 @@ class AuthStore:
                 created_at=_parse_iso(row["created_at"]),
                 last_used_at=_parse_iso(row["last_used_at"]),
                 revoked=bool(row["revoked"]),
+                purpose=row["purpose"],
                 endpoint_scope=_load_scopes(row["endpoint_scope"]),
                 request_count=row["request_count"],
                 prompt_tokens=row["prompt_tokens"],

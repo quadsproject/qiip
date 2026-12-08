@@ -162,6 +162,15 @@ async def create_token(
             detail="Tokens are managed from the qiip start page",
         )
     await enforce_mint_allowlist(user, settings, allowlist)
+    if body.personal and not personal_token_available(
+        user.email, user.issuer, settings, is_admin=user.is_admin
+    ):
+        # The trust list keeps the anonymous playground, so a personal
+        # token minted there would never be revealed (issue #304).
+        raise HTTPException(
+            status_code=400,
+            detail="The personal token is not available for this account",
+        )
     if body.personal and body.name == "agent-config":
         raise HTTPException(
             status_code=400,

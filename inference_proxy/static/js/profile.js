@@ -98,12 +98,8 @@
         "Open Start to create or rotate it.";
       note.hidden = false;
     }
-    // The server owns the "trust-list viewers keep the anonymous chat
-    // playground" rule; derive only when an older payload omits the flag.
-    personalTokenAvailable =
-      user.personal_token_available !== undefined
-        ? !!user.personal_token_available
-        : canCreateTokens && user.full_access !== true;
+    // The server owns the capability; a missing flag means not available.
+    personalTokenAvailable = !!user.personal_token_available;
     const personalLabel = $("token-personal-label");
     if (personalLabel) personalLabel.hidden = !personalTokenAvailable;
     if (!personalTokenAvailable && $("token-personal")) {

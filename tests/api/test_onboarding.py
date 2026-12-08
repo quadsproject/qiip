@@ -1368,6 +1368,51 @@ class TestLeaderboard:
         assert local.get("/onboarding/leaderboard").status_code == 200
         assert TestClient(app).get("/onboarding/leaderboard").status_code == 401
 
+    def test_admin_may_combine_include_admins_with_a_date_range(
+        self, user_client: TestClient, auth_store: AuthStore
+    ) -> None:
+        """The admin-wide view and the date-range filter meet in the same
+        query; both constraints must apply together (issue #302)."""
+        me = auth_store.list_users_with_stats()[0]
+        auth_store.set_user_admin(me.id, True)
+        admin_token = auth_store.create_token(me.id, "admin-range-ci")
+        auth_store.record_usage(
+            user_id=me.id,
+            token_id=admin_token.id,
+            model=MODEL_A,
+            endpoint="/v1/chat/completions",
+            total_tokens=900,
+        )
+        bob = auth_store.upsert_google_user(
+            google_sub="sub-bob-combo",
+            email="bob-combo@example.com",
+            name="Bob Combo",
+            picture="",
+        )
+        bob_token = auth_store.create_token(bob.id, "bob-combo-ci")
+        auth_store.record_usage(
+            user_id=bob.id,
+            token_id=bob_token.id,
+            model=MODEL_A,
+            endpoint="/v1/chat/completions",
+            total_tokens=500,
+        )
+        today = store_module._utcnow().date()
+
+        rows = user_client.get(
+            "/onboarding/leaderboard",
+            params={
+                "include_admins": "1",
+                "since": today.isoformat(),
+                "until": today.isoformat(),
+                "tz": "UTC",
+            },
+        ).json()
+
+        by_id = {row["id"]: row for row in rows}
+        assert by_id[me.id]["total_tokens"] == 900
+        assert by_id[bob.id]["total_tokens"] == 500
+
     def test_timezone_dropdown_offers_only_browser_valid_names(
         self, user_client: TestClient
     ) -> None:
@@ -1519,6 +1564,17 @@ class TestLeaderboard:
             user_client.get(
                 "/onboarding/leaderboard",
                 params={"since": "9999-12-30", "until": "9999-12-31"},
+            ).status_code
+            == 400
+        )
+        assert (
+            user_client.get(
+                "/onboarding/leaderboard",
+                params={
+                    "since": "0001-01-01",
+                    "until": "0001-01-31",
+                    "tz": "Asia/Tokyo",
+                },
             ).status_code
             == 400
         )
