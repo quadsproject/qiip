@@ -248,6 +248,7 @@ class AdminTokenView(BaseModel):
     created_at: datetime
     last_used_at: datetime | None
     revoked: bool
+    purpose: str | None = None
     endpoint_scope: list[str] | None = None
     request_count: int = 0
     prompt_tokens: int = 0

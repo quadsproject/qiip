@@ -43,6 +43,7 @@ const deferred = [];
 const deferredInclude = [];
 const BOTH_FAIL = __BOTH_FAIL__;
 const FILTER_ACTION = __FILTER_ACTION__;
+const FAIL_FILTERED = __FAIL_FILTERED__;
 
 class Element {
   constructor(tag) {
@@ -211,7 +212,11 @@ const sandbox = {
         && plainIndex >= FAIL_PLAIN_AFTER)
       || (FAIL_INCLUDE_FIRST
         && url === WIDE_URL
-        && includeIndex === 0);
+        && includeIndex === 0)
+      || (FAIL_FILTERED
+        && url.indexOf("/onboarding/leaderboard") === 0
+        && url !== PLAIN_URL
+        && url !== WIDE_URL);
     const respond = function () {
       return {
         ok: !failed && body !== undefined,
@@ -540,6 +545,26 @@ vm.runInContext(source, sandbox);
     }).map(function (call) { return call.url; });
     filterLog.users = users();
     filterLog.toasts = toasts.slice();
+  } else if (FILTER_ACTION === "fail-range") {
+    // A rejected range (reversed dates) is answered 404: the controls must
+    // return to the last rendered scope (issue #302).
+    byId("filter-range").click();
+    await new Promise(function (resolve) { setTimeout(resolve, 10); });
+    byId("range-start").value = "2026-12-01";
+    byId("range-end").value = "2026-11-01";
+    byId("range-start").listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.tz = byId("filter-tz").value;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
+    filterLog.users = users();
+    filterLog.toasts = toasts.slice();
   }
 
   process.stdout.write(JSON.stringify({
@@ -599,6 +624,7 @@ def _run(
     stale_init: bool = False,
     both_fail: str = "",
     filter_action: str = "",
+    fail_filtered: bool = False,
     lang: str = "en_US.UTF-8",
 ) -> dict[str, Any]:
     node = shutil.which("node")
@@ -623,6 +649,7 @@ def _run(
         .replace("STALE_INIT", "true" if stale_init else "false")
         .replace("__BOTH_FAIL__", json.dumps(both_fail))
         .replace("__FILTER_ACTION__", json.dumps(filter_action))
+        .replace("__FAIL_FILTERED__", "true" if fail_filtered else "false")
         .replace("TOKEN", json.dumps(token))
     )
     result = subprocess.run(
@@ -1271,3 +1298,20 @@ def test_empty_date_range_omits_empty_bounds_from_the_request() -> None:
     # The tz-only fetch is served and re-renders with no failure toast.
     assert result["filter"]["users"] == ["Bo (you)"]
     assert _no_error_toasts(result["filter"]["toasts"])
+
+
+def test_failed_filter_fetch_restores_the_rendered_controls() -> None:
+    """A rejected range 404s: the controls return to the last rendered
+    scope (the reversed bounds must not stick), matching the include-admins
+    contract (issue #302)."""
+    since, until = _month_bounds()
+    result = _run([_user(1, "Bo", 10)], filter_action="fail-range", fail_filtered=True)
+
+    # The last rendered scope is Date Range on the current month's bounds
+    # (the mode click fetches with the retained picker values first).
+    assert result["filter"]["pressed"] == ["false", "false", "true"]
+    assert result["filter"]["rangeStart"] == since
+    assert result["filter"]["rangeEnd"] == until
+    assert result["filter"]["users"] == ["Bo (you)"]
+    # The failure is reported, not silently swallowed.
+    assert not _no_error_toasts(result["filter"]["toasts"])

@@ -89,6 +89,32 @@ class TestProfileMe:
         assert me["full_access"] is True
         assert me["personal_token_available"] is False
 
+    def test_full_access_member_cannot_mint_a_personal_token(
+        self,
+        app: FastAPI,
+        test_settings: Settings,
+        profile_client: TestClient,
+    ) -> None:
+        """The capability flag is enforced at the minting endpoint: a
+        trust-listed viewer gets 400, not a credential the anonymous
+        playground never uses (issue #304)."""
+        enabled = test_settings.model_copy(
+            deep=True,
+            update={
+                "auth": test_settings.auth.model_copy(
+                    update={"admin_only_tokens_full_access": ["alice@example.com"]}
+                )
+            },
+        )
+        app.dependency_overrides[get_settings] = lambda: enabled
+
+        response = profile_client.post(
+            "/profile/tokens", json={"name": "chat", "personal": True}
+        )
+
+        assert response.status_code == 400
+        assert "not available" in response.json()["detail"]
+
     def test_normal_user_profile_is_read_only(
         self, normal_profile_client: TestClient
     ) -> None:

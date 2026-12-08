@@ -57,8 +57,11 @@ async def chat(
         )
     anonymous_playground = session_user_has_full_access(request, settings)
     missing_personal_token = False
+    # One session read per render: the admin branch and the credential-help
+    # link below both need it, and a second read could race an expiry and
+    # pair the wrong link with the notice (issue #304).
+    user_id = get_session_user_id(request)
     if role == "admin" and not anonymous_playground:
-        user_id = get_session_user_id(request)
         if user_id is None:
             anonymous_playground = True
         else:
@@ -68,7 +71,7 @@ async def chat(
     # point an admin at the page that can mint a personal token.
     credential_help_href = "/start"
     credential_help_label = "Open /start"
-    if role == "admin" and get_session_user_id(request) is not None:
+    if role == "admin" and user_id is not None:
         credential_help_href = "/profile#api-tokens"
         credential_help_label = "Open /profile"
     return templates.TemplateResponse(

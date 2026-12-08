@@ -519,7 +519,9 @@ def test_normal_user_sees_read_only_token_profile() -> None:
 def test_api_tokens_hash_opens_the_personal_token_form() -> None:
     """The chat notice lands on /profile#api-tokens; the mint form opens with
     Personal ticked so the flow is finished (bspreston-esq review)."""
-    result = _run([_token(1, False)], [], hash="#api-tokens")
+    result = _run(
+        [_token(1, False)], [], hash="#api-tokens", personal_token_available=True
+    )
 
     assert result["tokenFormHidden"] is False
     assert result["personalChecked"] is True
