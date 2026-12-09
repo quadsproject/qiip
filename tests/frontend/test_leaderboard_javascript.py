@@ -583,6 +583,21 @@ vm.runInContext(source, sandbox);
       return byId("filter-" + id).getAttribute("aria-pressed");
     });
     filterLog.toasts = toasts.slice();
+  } else if (FILTER_ACTION === "fail-mode") {
+    // A mode-button failure restores the previously rendered mode, not
+    // just values inside the already-pressed mode (issue #302 review).
+    byId("filter-all").click();
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
+    filterLog.users = users();
+    filterLog.toasts = toasts.slice();
   }
 
   process.stdout.write(JSON.stringify({
@@ -1312,8 +1327,8 @@ def test_empty_date_range_omits_empty_bounds_from_the_request() -> None:
     direct loadLeaderboard callers cannot 400 on empty dates (PR #300)."""
     result = _run([_user(1, "Bo", 10)], filter_action="range-empty")
 
-    assert result["filter"]["fetches"][-1] == "/onboarding/leaderboard?tz=UTC"
-    # The tz-only fetch is served and re-renders with no failure toast.
+    assert result["filter"]["fetches"][-1] == "/onboarding/leaderboard"
+    # The all-time fetch is served and re-renders with no failure toast.
     assert result["filter"]["users"] == ["Bo (you)"]
     assert _no_error_toasts(result["filter"]["toasts"])
 
@@ -1332,6 +1347,20 @@ def test_failed_filter_fetch_restores_the_rendered_controls() -> None:
     assert result["filter"]["rangeEnd"] == until
     assert result["filter"]["users"] == ["Bo (you)"]
     # The failure is reported, not silently swallowed.
+    assert not _no_error_toasts(result["filter"]["toasts"])
+
+
+def test_failed_mode_change_restores_the_previous_mode() -> None:
+    """A failed mode-button fetch restores the previously rendered mode
+    with its pickers, not just values inside the pressed mode
+    (issue #302 review)."""
+    since, until = _month_bounds()
+    result = _run([_user(1, "Bo", 10)], filter_action="fail-mode", fail_filtered=True)
+
+    assert result["filter"]["pressed"] == ["false", "true", "false"]
+    assert result["filter"]["rangeStart"] == since
+    assert result["filter"]["rangeEnd"] == until
+    assert result["filter"]["users"] == ["Bo (you)"]
     assert not _no_error_toasts(result["filter"]["toasts"])
 
 
