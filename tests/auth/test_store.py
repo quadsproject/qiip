@@ -1587,3 +1587,49 @@ def test_list_leaderboard_scopes_usage_to_a_date_range(
 
     assert {row.id: row.total_tokens for row in in_range}[user.id] == 4321
     assert {row.id: row.total_tokens for row in out_range}[user.id] == 0
+
+
+def test_list_leaderboard_ties_never_used_with_zero_sum(
+    auth_store: AuthStore,
+) -> None:
+    """A user whose usage sums to exactly 0 and a user with no usage rows
+    tie at zero: the COALESCEd ORDER BY hands both to the created_at
+    tie-break, so the older never-used user ranks FIRST - with a bare
+    NULL sort it would sink below the zero-sum user on DESC
+    (issue #302 review)."""
+    never_used = auth_store.upsert_google_user(
+        google_sub="sub-never",
+        email="never@example.com",
+        name="Never",
+        picture="",
+    )
+    zero_sum = auth_store.upsert_google_user(
+        google_sub="sub-zero",
+        email="zero@example.com",
+        name="Zero",
+        picture="",
+    )
+    token = auth_store.create_token(zero_sum.id, "zero-ci")
+    # A 0/0 row (record_usage accepts request_count=0) is the case the
+    # issue named: every current writer emits request_count>=1, but a
+    # future writer emitting zeros must still tie with never-used users.
+    auth_store.record_usage(
+        user_id=zero_sum.id,
+        token_id=token.id,
+        model="model-a",
+        endpoint="/v1/chat/completions",
+        request_count=0,
+        total_tokens=0,
+    )
+
+    rows = auth_store.list_leaderboard()
+
+    # Both users sit at totals 0 and requests 0, so the created_at
+    # tie-break decides: the older never-used user ranks FIRST. Under a
+    # bare NULL ORDER BY it would sink below on both DESC keys.
+    ids = [row.id for row in rows]
+    assert ids.index(never_used.id) < ids.index(zero_sum.id)
+    zero_row = rows[ids.index(zero_sum.id)]
+    never_row = rows[ids.index(never_used.id)]
+    assert (zero_row.total_tokens, zero_row.request_count) == (0, 0)
+    assert (never_row.total_tokens, never_row.request_count) == (0, 0)
