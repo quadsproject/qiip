@@ -545,10 +545,19 @@ def test_server_capability_hides_the_personal_option() -> None:
     assert result["personalLabelHidden"] is True
 
 
+def test_missing_capability_flag_hides_the_personal_option() -> None:
+    """No fallback derivation remains: a payload without the flag hides the
+    personal option, so re-adding the dead canCreateTokens/full_access
+    guess would fail here (issue #304 review)."""
+    result = _run([], [])
+
+    assert result["personalLabelHidden"] is True
+
+
 def test_server_capability_wins_over_the_derived_policy() -> None:
-    """The fallback derivation would hide the option for a full-access
-    viewer; the server flag must win and keep it visible, so a client that
-    ignores the capability fails this case (bspreston-esq review)."""
+    """The flag decides even when the role flags would derive the opposite:
+    a client that ignores the capability fails this case (bspreston-esq
+    review)."""
     result = _run([], [], full_access=True, personal_token_available=True)
 
     assert result["personalLabelHidden"] is False

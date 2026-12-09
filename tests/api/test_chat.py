@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from pytest_httpx import HTTPXMock
 
 from inference_proxy.auth.dependencies import get_auth_plugin
+from inference_proxy.auth.scopes import personal_token_available
 from inference_proxy.auth.store import AuthStore
 from inference_proxy.config.dependencies import get_settings
 from inference_proxy.config.settings import Settings
@@ -373,7 +374,66 @@ class TestChatViewerAccess:
 
         assert response.status_code == 200
         assert "const ANONYMOUS_PLAYGROUND = true;" in response.text
-        assert "const MISSING_PERSONAL_TOKEN = false;" in response.text
+
+    def test_chat_personal_branch_tracks_the_capability_predicate(
+        self,
+        app: FastAPI,
+        test_settings: Settings,
+        auth_store: AuthStore,
+    ) -> None:
+        """The page asks for a personal token exactly when
+        ``personal_token_available`` offers one, for every viewer kind, so
+        the two predicates cannot drift apart in a future edit (issue #304
+        review)."""
+        trust = {"admin_only_tokens_full_access": ["alice@example.com"]}
+        cases = [
+            # (settings override, signed-in role, offered?); user cases run
+            # before admin ones because the promoted role persists in the
+            # store for the whole test.
+            (None, "user", False),
+            (trust, "user", False),
+            (None, "admin", True),
+            (trust, "admin", False),
+        ]
+        for override, role, offered in cases:
+            effective = test_settings
+            if override is not None:
+                effective = test_settings.model_copy(
+                    deep=True,
+                    update={"auth": test_settings.auth.model_copy(update=override)},
+                )
+            app.dependency_overrides[get_settings] = lambda e=effective: e
+            client = TestClient(app)
+            app.dependency_overrides[get_auth_plugin] = lambda: FakeAuthPlugin()
+            first = client.get(
+                "/auth/callback?code=code&state=state", follow_redirects=False
+            )
+            # A plain user lands on /start; a trust-listed or admin user on
+            # /profile. Either way the session is established.
+            assert first.headers["location"] in ("/start", "/profile")
+            if role == "admin":
+                user_id = auth_store.list_users_with_stats()[0].id
+                auth_store.set_user_admin(user_id, True)
+
+            page = client.get("/chat")
+            asks = "const MISSING_PERSONAL_TOKEN = true;" in page.text
+            anonymous = "const ANONYMOUS_PLAYGROUND = true;" in page.text
+            user = auth_store.get_user(auth_store.list_users_with_stats()[0].id)
+            assert user is not None
+            predicate = personal_token_available(
+                user.email,
+                user.issuer,
+                effective,
+                is_admin=user.is_admin or role == "admin",
+            )
+
+            # No token exists in any of these scenarios, so "the page asks
+            # for a personal token" must coincide with the capability flag,
+            # and the anonymous playground must track trust-list membership
+            # alone (a plain user personalizes instead of going anonymous).
+            assert predicate is offered, (role, bool(override))
+            assert asks is offered, (role, bool(override))
+            assert anonymous is (override is not None), (role, bool(override))
 
 
 class TestPlaygroundToken:

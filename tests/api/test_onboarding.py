@@ -1397,6 +1397,23 @@ class TestLeaderboard:
             endpoint="/v1/chat/completions",
             total_tokens=500,
         )
+        # Out-of-range usage for bob: the date clauses must be load-bearing,
+        # so dropping them from the include_admins path turns this red.
+        tomorrow = (store_module._utcnow() + timedelta(days=1)).date().isoformat()
+        auth_store._conn.execute(
+            "INSERT INTO usage (user_id, token_id, model, endpoint,"
+            " request_count, prompt_tokens, completion_tokens,"
+            " total_tokens, created_at)"
+            " VALUES (?, ?, ?, ?, 1, 350, 350, 700, ?)",
+            (
+                bob.id,
+                bob_token.id,
+                MODEL_A,
+                "/v1/chat/completions",
+                f"{tomorrow}T12:00:00+00:00",
+            ),
+        )
+        auth_store._conn.commit()
         today = store_module._utcnow().date()
 
         rows = user_client.get(
@@ -1411,7 +1428,15 @@ class TestLeaderboard:
 
         by_id = {row["id"]: row for row in rows}
         assert by_id[me.id]["total_tokens"] == 900
+        # Only bob's in-range usage counts; the tomorrow row is excluded.
         assert by_id[bob.id]["total_tokens"] == 500
+
+        wide = user_client.get(
+            "/onboarding/leaderboard", params={"include_admins": "1"}
+        ).json()
+        wide_by_id = {row["id"]: row for row in wide}
+        assert wide_by_id[me.id]["total_tokens"] == 900
+        assert wide_by_id[bob.id]["total_tokens"] == 1200
 
     def test_timezone_dropdown_offers_only_browser_valid_names(
         self, user_client: TestClient

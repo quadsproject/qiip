@@ -370,27 +370,51 @@
     };
   }
 
+  function requestedScope() {
+    // The scope the next fetch will ask for, read from the live controls
+    // BEFORE the await: the restore snapshot must describe the request,
+    // not whatever the controls show when the response lands (issue #302).
+    const start = $("range-start");
+    const end = $("range-end");
+    if (filterMode === FILTER_RANGE && start.value && end.value) {
+      return { mode: filterMode, since: start.value, until: end.value, tz: filterTz };
+    }
+    if (filterMode === FILTER_MONTH) {
+      const bounds = monthBounds(filterTz);
+      return {
+        mode: filterMode,
+        since: bounds.since,
+        until: bounds.until,
+        tz: filterTz,
+      };
+    }
+    return { mode: FILTER_ALL, since: "", until: "", tz: filterTz };
+  }
+
   function leaderboardUrl(include) {
+    const scope = requestedScope();
     const params = new URLSearchParams();
     if (include) params.set("include_admins", "1");
     const start = $("range-start");
     const end = $("range-end");
-    // A browser-rejected zone degrades to UTC: monthBounds falls back, and
-    // the name is dropped so the server cannot interpret UTC bounds in it.
-    const zoneOk = tzDateParts(filterTz) !== null;
-    if (filterMode === FILTER_RANGE && start.value && end.value) {
-      params.set("since", start.value);
-      params.set("until", end.value);
-    } else if (filterMode === FILTER_MONTH) {
+    if (scope.mode === FILTER_MONTH) {
       // Refresh the picker from the same bounds the fetch uses, so a month
       // rollover in the selected zone cannot leave it showing a stale month.
-      const bounds = monthBounds(filterTz);
-      if (start) start.value = bounds.since;
-      if (end) end.value = bounds.until;
-      params.set("since", bounds.since);
-      params.set("until", bounds.until);
+      if (start) start.value = scope.since;
+      if (end) end.value = scope.until;
     }
-    if (filterMode !== FILTER_ALL && zoneOk) params.set("tz", filterTz);
+    if (scope.mode === FILTER_RANGE) {
+      params.set("since", scope.since);
+      params.set("until", scope.until);
+    } else if (scope.mode === FILTER_MONTH) {
+      params.set("since", scope.since);
+      params.set("until", scope.until);
+    }
+    // A browser-rejected zone degrades to UTC: monthBounds falls back, and
+    // the name is dropped so the server cannot interpret UTC bounds in it.
+    if (scope.mode !== FILTER_ALL && tzDateParts(scope.tz) !== null) {
+      params.set("tz", scope.tz);
+    }
     const query = params.toString();
     return query ? "/onboarding/leaderboard?" + query : "/onboarding/leaderboard";
   }
@@ -431,21 +455,7 @@
     try {
       await loadLeaderboard();
     } catch (err) {
-      // Restore the controls to the last rendered scope so a failed fetch
-      // cannot leave them on a mode the board does not show (issue #302).
-      filterTz = renderedTz;
-      setFilterMode(renderedMode);
-      const start = $("range-start");
-      const end = $("range-end");
-      const tz = $("filter-tz");
-      if (tz) tz.value = renderedTz;
-      // Before the first render there is no scope to restore; keep the
-      // pickers mirroring the mode setFilterMode just filled.
-      if (renderedRequest > 0) {
-        if (start) start.value = renderedSince;
-        if (end) end.value = renderedUntil;
-      }
-      showToast("Could not update the leaderboard: " + err.message, "error");
+      handleLeaderboardError(err);
     }
   }
 
@@ -509,18 +519,48 @@
   let leaderboardRequest = 0;
   let renderedRequest = 0;
   let renderedInclude = false;
-  // The filter state the last successful render used, so a failed fetch
-  // can restore the controls to the scope the board actually shows
-  // (issue #302, same contract as renderedInclude).
-  let renderedMode = FILTER_MONTH;
-  let renderedSince = "";
-  let renderedUntil = "";
-  let renderedTz = "UTC";
+  // The filter scope the last successful render used, captured when the
+  // request was SENT (see requestedScope) so a control changed mid-flight
+  // cannot poison the restore; a failed fetch restores both control
+  // families to it (issue #302, same contract as renderedInclude).
+  let renderedScope = { mode: FILTER_MONTH, since: "", until: "", tz: "UTC" };
+
+  function restoreRenderedControls() {
+    const include = $("include-admins");
+    const start = $("range-start");
+    const end = $("range-end");
+    const tz = $("filter-tz");
+    filterTz = renderedScope.tz;
+    setFilterMode(renderedScope.mode);
+    if (tz) tz.value = renderedScope.tz;
+    // Before the first render there is no scope to restore; keep the
+    // pickers mirroring the mode setFilterMode just filled.
+    if (renderedRequest > 0) {
+      if (start) start.value = renderedScope.since;
+      if (end) end.value = renderedScope.until;
+    }
+    if (include) include.checked = renderedInclude;
+  }
+
+  function handleLeaderboardError(err) {
+    // Every failure path restores BOTH control families: whichever catch
+    // runs (filter control or include-admins toggle), neither family may
+    // stay on a state the board does not show, whichever failure lands
+    // first (issue #302).
+    restoreRenderedControls();
+    if (renderedRequest === 0) {
+      // Nothing has rendered: the page banner is the durable signal.
+      $("error-banner").textContent = "Could not load the page: " + err.message;
+      $("error-banner").hidden = false;
+    }
+    showToast("Could not update the leaderboard: " + err.message, "error");
+  }
 
   async function loadLeaderboard() {
     const request = ++leaderboardRequest;
     const include = $("include-admins");
     const wanted = !!(include && include.checked);
+    const scope = requestedScope();
     const url = leaderboardUrl(wanted);
     let rows;
     try {
@@ -534,10 +574,7 @@
     if (request < renderedRequest) return;
     renderedRequest = request;
     renderedInclude = wanted;
-    renderedMode = filterMode;
-    renderedSince = $("range-start").value;
-    renderedUntil = $("range-end").value;
-    renderedTz = filterTz;
+    renderedScope = scope;
     if (include) include.checked = wanted;
     $("last-updated").textContent = "Updated " + new Date().toLocaleTimeString();
     $("error-banner").textContent = "";
@@ -556,16 +593,10 @@
         try {
           await loadLeaderboard();
         } catch (err) {
-          // The board still renders the last successful scope; a stale
-          // failure never reaches this catch (loadLeaderboard filters it).
-          // If nothing has rendered yet, the page banner is the durable
-          // signal; otherwise the board stays and the toast is enough.
-          includeToggle.checked = renderedInclude;
-          if (renderedRequest === 0) {
-            $("error-banner").textContent = "Could not load the page: " + err.message;
-            $("error-banner").hidden = false;
-          }
-          showToast("Could not update the leaderboard: " + err.message, "error");
+          // Same contract as the filter controls: both families restore to
+          // the last rendered scope, and a pre-render failure raises the
+          // page banner (issue #302).
+          handleLeaderboardError(err);
         }
       });
     }

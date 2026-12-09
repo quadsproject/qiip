@@ -435,7 +435,7 @@ signed-in session):
 |--------|------|-------------|
 | `GET` | `/profile/me` | Public identity of the signed-in user |
 | `GET` | `/profile/tokens` | List the user's API tokens (prefix only) |
-| `POST` | `/profile/tokens` | Admin-role users only (403 for normal users, who use `/start`). Mint a token; accepts an optional `endpoints` pin (hostnames); returns the raw secret exactly once (except `name: agent-config`, the reusable derived config key). `"personal": true` mints the exportable personal token the chat playground reveals, replacing only a previous personal token so the admin's portfolio survives (issue #294) |
+| `POST` | `/profile/tokens` | Admin-role users only (403 for normal users, who use `/start`). Mint a token; accepts an optional `endpoints` pin (hostnames); returns the raw secret exactly once (except `name: agent-config`, the reusable derived config key). `"personal": true` mints the exportable personal token the chat playground reveals, replacing only a previous personal token so the admin's portfolio survives (issue #294); the personal option is limited to accounts where the chat flow can use it, so a full-access trust-list viewer gets 400 `The personal token is not available for this account` (issue #304) |
 | `DELETE` | `/profile/tokens/{id}` | Revoke a token |
 | `GET` | `/profile/usage` | Aggregated usage per token/model plus headline totals |
 | `GET` | `/profile/endpoints` | Registered nodes the user may pin (unowned nodes plus nodes they own) |
