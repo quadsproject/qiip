@@ -41,9 +41,11 @@ const toasts = [];
 const clipboardWrites = [];
 const deferred = [];
 const deferredInclude = [];
+const deferredFiltered = [];
 const BOTH_FAIL = __BOTH_FAIL__;
 const FILTER_ACTION = __FILTER_ACTION__;
 const FAIL_FILTERED = __FAIL_FILTERED__;
+const DEFER_FILTERED = __DEFER_FILTERED__;
 
 class Element {
   constructor(tag) {
@@ -239,6 +241,18 @@ const sandbox = {
       // land while the re-check is still in flight to exercise the guard.
       return new Promise(function (resolve) {
         deferredInclude.push(function () { resolve(respond()); });
+      });
+    }
+    if (DEFER_FILTERED
+      && url.indexOf("/onboarding/leaderboard") === 0
+      && url !== PLAIN_URL
+      && url !== WIDE_URL
+      && deferredFiltered.length === 0) {
+      // Hold one filtered fetch (e.g. a zone change) so the driver can land
+      // a newer failure first and release this as a stale-path success
+      // (issue #302 review).
+      return new Promise(function (resolve) {
+        deferredFiltered.push(function () { resolve(respond()); });
       });
     }
     return respond();
@@ -566,6 +580,30 @@ vm.runInContext(source, sandbox);
     });
     filterLog.users = users();
     filterLog.toasts = toasts.slice();
+  } else if (FILTER_ACTION === "success-sync") {
+    // The reviewer's repro: a zone fetch held in flight, a newer include
+    // toggle failing (restoring the rendered scope), then the zone fetch
+    // landing as a success - the success must sync the filter controls to
+    // the scope it renders, not leave the restored ones in place.
+    byId("filter-tz").value = "America/New_York";
+    byId("filter-tz").listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 10); });
+    includeToggle.checked = true;
+    await includeToggle.listeners.change({});
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    if (deferredFiltered.length > 0) deferredFiltered[0]();
+    await new Promise(function (resolve) { setTimeout(resolve, 20); });
+    filterLog.fetches = calls.filter(function (call) {
+      return call.url.indexOf("/onboarding/leaderboard") === 0;
+    }).map(function (call) { return call.url; });
+    filterLog.rangeStart = byId("range-start").value;
+    filterLog.rangeEnd = byId("range-end").value;
+    filterLog.tz = byId("filter-tz").value;
+    filterLog.pressed = ["all", "month", "range"].map(function (id) {
+      return byId("filter-" + id).getAttribute("aria-pressed");
+    });
+    filterLog.users = users();
+    filterLog.toasts = toasts.slice();
   } else if (FILTER_ACTION === "fail-first") {
     // The init load failed, so no scope has rendered: a failed filter
     // change must still leave the pickers mirroring the mode instead of
@@ -658,6 +696,7 @@ def _run(
     both_fail: str = "",
     filter_action: str = "",
     fail_filtered: bool = False,
+    defer_filtered: bool = False,
     lang: str = "en_US.UTF-8",
 ) -> dict[str, Any]:
     node = shutil.which("node")
@@ -683,6 +722,7 @@ def _run(
         .replace("__BOTH_FAIL__", json.dumps(both_fail))
         .replace("__FILTER_ACTION__", json.dumps(filter_action))
         .replace("__FAIL_FILTERED__", "true" if fail_filtered else "false")
+        .replace("__DEFER_FILTERED__", "true" if defer_filtered else "false")
         .replace("TOKEN", json.dumps(token))
     )
     result = subprocess.run(
@@ -1362,6 +1402,26 @@ def test_failed_mode_change_restores_the_previous_mode() -> None:
     assert result["filter"]["rangeEnd"] == until
     assert result["filter"]["users"] == ["Bo (you)"]
     assert not _no_error_toasts(result["filter"]["toasts"])
+
+
+def test_stale_success_syncs_the_filter_controls() -> None:
+    """An older fetch landing as a success after a newer failure's restore
+    must sync the pickers and zone to the scope it renders, exactly as the
+    include-admins checkbox is synced (issue #302 review)."""
+    result = _run(
+        [_user(1, "Bo", 10)],
+        admin_view=True,
+        include_ok=False,
+        filter_action="success-sync",
+        defer_filtered=True,
+    )
+
+    # The zone fetch's scope won: the board renders it and the controls
+    # follow (previously only the checkbox was synced on success). The
+    # admin view never loads /auth/me, so the row has no (you) marker.
+    assert result["filter"]["tz"] == "America/New_York"
+    assert result["filter"]["pressed"] == ["false", "true", "false"]
+    assert result["filter"]["users"] == ["Bo"]
 
 
 def test_failed_first_load_keeps_the_pickers_on_the_mode() -> None:
