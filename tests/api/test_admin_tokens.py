@@ -107,6 +107,23 @@ class TestAdminTokens:
         # AUTH-02: the raw secret is exposed exactly once, at creation only.
         assert "token" not in tokens[0]
 
+    def test_list_tokens_carries_the_personal_purpose(
+        self, client: TestClient, auth_store: AuthStore
+    ) -> None:
+        """The admin token list identifies the reveal-winning personal token
+        via purpose, and plain tokens stay null (issue #304 review)."""
+        seeded = _seed(auth_store)
+        auth_store.create_personal_token(
+            seeded["user_id"], "chat", None, seeded["token"], replace_all=False
+        )
+
+        tokens = client.get("/admin/tokens").json()
+
+        assert len(tokens) == 2
+        by_name = {token["name"]: token for token in tokens}
+        assert by_name["chat"]["purpose"] == "personal"
+        assert by_name["ci-job"]["purpose"] is None
+
     def test_revoke_any_token(self, client: TestClient, auth_store: AuthStore) -> None:
         seeded = _seed(auth_store)
 
@@ -136,12 +153,31 @@ class TestAdminUserDetail:
         detail = response.json()
         assert detail["user"]["email"] == "alice@example.com"
         assert detail["tokens"][0]["name"] == "ci-job"
+        # The per-user view carries purpose like the list view, so an
+        # operator can see which row the chat re-mint replaces (issue #304).
+        assert detail["tokens"][0]["purpose"] is None
         assert detail["usage"][0]["model"] == "llama-3"
         assert detail["usage"][0]["endpoint"] == "/v1/chat/completions"
         assert detail["totals"]["total_tokens"] == 1_500_000
         assert detail["timeline"][0]["total_tokens"] == 1_500_000
         assert detail["estimated_cost_usd"] == pytest.approx(7.0)
         assert detail["model_label"] == "claude-sonnet-5"
+
+    def test_user_detail_marks_the_personal_token(
+        self, client: TestClient, auth_store: AuthStore
+    ) -> None:
+        """The reveal-winning personal token is identifiable in the per-user
+        admin view (issue #304 review)."""
+        seeded = _seed(auth_store)
+        auth_store.create_personal_token(
+            seeded["user_id"], "chat", None, seeded["token"], replace_all=False
+        )
+
+        detail = client.get(f"/admin/users/{seeded['user_id']}").json()
+
+        by_name = {token["name"]: token for token in detail["tokens"]}
+        assert by_name["chat"]["purpose"] == "personal"
+        assert by_name["ci-job"]["purpose"] is None
 
     def test_user_detail_unknown_404(self, client: TestClient) -> None:
         response = client.get("/admin/users/999")
