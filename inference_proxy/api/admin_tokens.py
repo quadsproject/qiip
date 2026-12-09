@@ -111,6 +111,7 @@ async def user_detail(
             created_at=token.created_at,
             last_used_at=token.last_used_at,
             revoked=token.revoked,
+            purpose=token.purpose,
             endpoint_scope=token.endpoint_scope,
         )
         for token in tokens

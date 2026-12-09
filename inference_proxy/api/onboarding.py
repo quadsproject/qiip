@@ -675,24 +675,19 @@ async def leaderboard(
                 return None
             try:
                 day = date.fromisoformat(raw)
+                if day_after:
+                    day += timedelta(days=1)
+                # Both date extremes overflow: until=9999-12-31 pushes the
+                # exclusive day past date.max (the HTML input maximum) and
+                # since=0001-01-01 in a zone east of UTC underflows
+                # datetime.min when converted (the input minimum).
+                inst = datetime.combine(day, time.min, tzinfo=zone)
+                return inst.astimezone(UTC).isoformat()
             except ValueError:
                 raise HTTPException(
                     400, detail=f"invalid date: {raw!r} (expected YYYY-MM-DD)"
                 ) from None
-            if day_after:
-                try:
-                    day += timedelta(days=1)
-                except OverflowError:
-                    # e.g. until=9999-12-31, the max of an HTML date input.
-                    raise HTTPException(
-                        400, detail=f"date out of range: {raw!r}"
-                    ) from None
-            try:
-                inst = datetime.combine(day, time.min, tzinfo=zone)
-                return inst.astimezone(UTC).isoformat()
             except OverflowError:
-                # e.g. since=0001-01-01 in a zone east of UTC, the min an
-                # HTML date input offers.
                 raise HTTPException(400, detail=f"date out of range: {raw!r}") from None
 
         since_iso = bound(since, day_after=False)
