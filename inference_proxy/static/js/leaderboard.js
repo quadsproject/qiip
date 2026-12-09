@@ -525,21 +525,29 @@
   // families to it (issue #302, same contract as renderedInclude).
   let renderedScope = { mode: FILTER_MONTH, since: "", until: "", tz: "UTC" };
 
-  function restoreRenderedControls() {
+  // Sync every control family to one scope: the success path applies the
+  // scope the winning request asked for, the failure path applies the last
+  // rendered one, so the controls can never describe a board they do not
+  // show (issue #302 review).
+  function applyScopeToControls(scope, includeChecked, rendered) {
     const include = $("include-admins");
     const start = $("range-start");
     const end = $("range-end");
     const tz = $("filter-tz");
-    filterTz = renderedScope.tz;
-    setFilterMode(renderedScope.mode);
-    if (tz) tz.value = renderedScope.tz;
+    filterTz = scope.tz;
+    setFilterMode(scope.mode);
+    if (tz) tz.value = scope.tz;
     // Before the first render there is no scope to restore; keep the
     // pickers mirroring the mode setFilterMode just filled.
-    if (renderedRequest > 0) {
-      if (start) start.value = renderedScope.since;
-      if (end) end.value = renderedScope.until;
+    if (rendered) {
+      if (start) start.value = scope.since;
+      if (end) end.value = scope.until;
     }
-    if (include) include.checked = renderedInclude;
+    if (include) include.checked = includeChecked;
+  }
+
+  function restoreRenderedControls() {
+    applyScopeToControls(renderedScope, renderedInclude, renderedRequest > 0);
   }
 
   function handleLeaderboardError(err) {
@@ -575,7 +583,11 @@
     renderedRequest = request;
     renderedInclude = wanted;
     renderedScope = scope;
-    if (include) include.checked = wanted;
+    // The winner's scope owns every control: a stale success (an older
+    // fetch landing after a newer failure's restore) must not leave the
+    // pickers or zone on the restored scope while the board shows its own
+    // (issue #302 review).
+    applyScopeToControls(scope, wanted, true);
     $("last-updated").textContent = "Updated " + new Date().toLocaleTimeString();
     $("error-banner").textContent = "";
     $("error-banner").hidden = true;
