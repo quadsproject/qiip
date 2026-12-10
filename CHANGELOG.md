@@ -2,6 +2,39 @@
 
 <!-- version list -->
 
+## v0.3.0-dev.2 (2026-12-10)
+
+### Bug Fixes
+
+- Keep pickers on the mode before the first render
+  ([`408a8c8`](https://github.com/quadsproject/qiip/commit/408a8c88911561b6b695dd3ad5d01569655283a9))
+
+- Leaderboard and personal-token follow-ups from merged PRs
+  ([`7fb32c9`](https://github.com/quadsproject/qiip/commit/7fb32c9efd87e5c4532c675e076be0f3bc8ff940))
+
+- Review follow-ups for the four-issue PR
+  ([`53b2665`](https://github.com/quadsproject/qiip/commit/53b2665b1e192836ecafa9e6070bb88a9eb848b8))
+
+- Sync filter controls on the winning success too
+  ([`edec348`](https://github.com/quadsproject/qiip/commit/edec348fb763e24016da2c32f32dfeaddaf88c03))
+
+### Chores
+
+- Refresh uv.lock after version bump
+  ([`ed09638`](https://github.com/quadsproject/qiip/commit/ed09638f44057702f615ab6c2457d99f268a1398))
+
+### Testing
+
+- Assert the zone control restores before the first render
+  ([`6771307`](https://github.com/quadsproject/qiip/commit/6771307785965679c9a99850d0672d1231542d98))
+
+- Pin purpose on both admin token surfaces
+  ([`0e16116`](https://github.com/quadsproject/qiip/commit/0e16116d2651c2eecb8fcc6fd34fda26abba2549))
+
+- Pin the COALESCE leaderboard tie-break
+  ([`93c3735`](https://github.com/quadsproject/qiip/commit/93c37358e09037d61c3ccffce9dd2b497ced7fd3))
+
+
 ## v0.3.0-dev.1 (2026-12-03)
 
 ### Bug Fixes
