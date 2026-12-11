@@ -91,18 +91,33 @@ from inference_proxy.routing.request_metrics import RequestMetrics
 
 logger = structlog.get_logger()
 
-# Row shape for /v1/models: base identity fields plus the additive metadata
-# (RFE #307). Values are strings, ints, bools, or lists of strings.
+# Additive /v1/models metadata fields (RFE #307), in merge precedence order:
+# the gateway-derived facts and the operator-configured ones. Values a row
+# may carry beyond the base identity (str/int/bool/list/dict) plus nested
+# mirrors under ``metadata``.
+MetadataValue = str | int | bool | list[str]
 ModelRow = dict[str, str | int | bool | list[str] | dict[str, str]]
+_DERIVED_KEYS = ("max_model_len", "display_name", "input_modalities")
+_METADATIZED_KEYS = frozenset(
+    {
+        "display_name",
+        "max_model_len",
+        "max_output_tokens",
+        "input_modalities",
+        "reasoning",
+        "supported_reasoning_levels",
+        "default_reasoning_level",
+    }
+)
 
 
-def _derived_model_metadata(node: Node) -> dict[str, object]:
+def _derived_model_metadata(node: Node) -> dict[str, MetadataValue]:
     """Derive per-model facts from the runtime state the gateway verified.
 
     Returns only what this node's engine actually observed; callers merge
     across nodes and let configuration override every key (RFE #307).
     """
-    observed: dict[str, object] = {}
+    observed: dict[str, MetadataValue] = {}
     runtime = node.vllm_runtime
     if runtime is not None:
         # The launch setting the plan authorized and the node used; the
@@ -128,17 +143,34 @@ def _derived_model_metadata(node: Node) -> dict[str, object]:
     return observed
 
 
+def _merge_into(
+    known: dict[str, MetadataValue], fresh: dict[str, MetadataValue]
+) -> None:
+    """Accumulate node observations into one model's metadata.
+
+    Numeric context windows take the minimum across the nodes serving the
+    id, the only window every node honors; every other key keeps its
+    first-seen value (RFE #307).
+    """
+    for key, value in fresh.items():
+        if key == "max_model_len":
+            prior = known.get("max_model_len")
+            known["max_model_len"] = min(prior, value) if prior is not None else value
+        elif key not in known:
+            known[key] = value
+
+
 def _merge_model_row(
     base: ModelRow,
-    derived: dict[str, object],
+    derived: dict[str, MetadataValue],
     configured: ModelMetadataEntry | None,
 ) -> ModelRow:
     """Merge derived then configured metadata into one /v1/models row.
 
     Precedence: explicit ``model_metadata`` configuration wins over the
     gateway's derivation, which wins over the bare identity (RFE #307).
-    ``display_name`` is mirrored under ``metadata`` for clients that read
-    the nested form.
+    Every merged metadata field is mirrored under ``metadata`` so
+    nested-form clients see the whole picture, not only the display name.
     """
     row: ModelRow = dict(base)
     metadata: dict[str, str] = {}
@@ -148,14 +180,15 @@ def _merge_model_row(
         else {}
     )
     for source in (derived, configured_fields):
-        for key, value in source.items():
-            if value is None:
+        for key, raw in source.items():
+            if raw is None:
                 continue
-            if key == "display_name":
-                row["display_name"] = value
-                metadata["display_name"] = str(value)
-                continue
-            row[key] = value  # type: ignore[literal-required]
+            value: MetadataValue = (
+                raw if isinstance(raw, (str, int, bool, list)) else str(raw)
+            )
+            if key in _METADATIZED_KEYS:
+                metadata[key] = str(value) if not isinstance(value, str) else value
+            row[key] = value
     if metadata:
         row["metadata"] = metadata
     return row
@@ -947,7 +980,7 @@ async def list_models(
     """
     nodes = node_selector._registry.get_all()
     models_seen: dict[str, ModelRow] = {}
-    derived_by_model: dict[str, dict[str, object]] = {}
+    derived_by_model: dict[str, dict[str, MetadataValue]] = {}
     model_scope = await _presented_model_scope(starlette_request, usage_store)
 
     for node in nodes:
@@ -968,21 +1001,17 @@ async def list_models(
                 "created": 0,
                 "owned_by": node.engine,
             }
-        observed = _derived_model_metadata(node)
-        known = derived_by_model.get(node.model, {})
-        for key, value in observed.items():
-            if key == "max_model_len":
-                # Heterogeneous fleets: the minimum window is the only one
-                # every node serving the id honors.
-                prior = known.get("max_model_len")
-                known["max_model_len"] = min(prior, value) if prior else value
-            elif key not in known:
-                known[key] = value
-        derived_by_model[node.model] = known
+        # setdefault: observations accumulate across every node serving the
+        # id; a fresh dict per node would let the last node win instead of
+        # the minimum (issue review, PR #309).
+        known = derived_by_model.setdefault(node.model, {})
+        _merge_into(known, _derived_model_metadata(node))
 
     configured = settings.model_metadata.models
     rows = [
-        _merge_model_row(row, derived_by_model[row["id"]], configured.get(row["id"]))
+        _merge_model_row(
+            row, derived_by_model[str(row["id"])], configured.get(str(row["id"]))
+        )
         for row in models_seen.values()
     ]
     return JSONResponse(

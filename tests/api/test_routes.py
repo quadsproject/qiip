@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -45,7 +46,7 @@ def _make_node(
         status=status,
         model=model,
         owner=owner,
-        **extra,  # type: ignore[arg-type]
+        **extra,
     )
 
 
@@ -508,7 +509,8 @@ class TestListModels:
         # serving reported 65536 < launch 131072: the tighter value wins.
         assert row["max_model_len"] == 65536
         assert row["display_name"] == "Qwen3"
-        assert row["metadata"] == {"display_name": "Qwen3"}
+        # Every derived metadata field is mirrored under metadata.
+        assert row["metadata"] == {"max_model_len": "65536", "display_name": "Qwen3"}
 
     def test_list_models_takes_min_context_across_nodes(
         self,
@@ -601,6 +603,66 @@ class TestListModels:
         # of modality data must not erase that.
         assert row["input_modalities"] == ["text"]
 
+    def test_list_models_accumulates_min_across_three_nodes(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+    ) -> None:
+        """The minimum must accumulate across every node: a third node with
+        a larger window may not raise the advertised value (issue review,
+        PR #309)."""
+        from datetime import UTC, datetime
+
+        from inference_proxy.models.node import (
+            VllmGPUState,
+            VllmMemoryEstimate,
+            VllmModelSelection,
+            VllmRuntimeEffective,
+            VllmRuntimeRequest,
+            VllmRuntimeState,
+        )
+
+        def _vllm(node_id: str, max_model_len: int) -> Node:
+            effective = VllmRuntimeEffective(
+                model="trio",
+                model_selection=VllmModelSelection.AUTO,
+                model_reason="t",
+                tensor_parallel_size=1,
+                max_model_len=max_model_len,
+                max_num_batched_tokens=8192,
+                gpu_memory_utilization=0.9,
+            )
+            return _make_node(
+                node_id=node_id,
+                endpoint=f"10.0.1.{node_id[-1]}:8000",
+                model="trio",
+                vllm_runtime=VllmRuntimeState(
+                    requested=VllmRuntimeRequest(),
+                    effective=effective,
+                    estimate=VllmMemoryEstimate(
+                        weights_mib=1,
+                        weights_per_gpu_mib=1,
+                        kv_cache_mib=1,
+                        runtime_overhead_mib=1,
+                        reserve_mib=1,
+                        usable_budget_mib=1,
+                        free_per_gpu_mib=1,
+                    ),
+                    reason="t",
+                    gpus=(VllmGPUState(index=0, total_mib=1, used_mib=0, free_mib=1),),
+                    observed_at=datetime.now(UTC),
+                ),
+            )
+
+        test_registry.add(_vllm("m1", 8192))
+        test_registry.add(_vllm("m2", 16384))
+        test_registry.add(_vllm("m3", 32768))
+
+        data = client.get("/v1/models").json()["data"]
+
+        row = next(m for m in data if m["id"] == "trio")
+        assert row["max_model_len"] == 8192  # min across all three
+
     def test_list_models_config_overrides_derived(
         self,
         client: TestClient,
@@ -638,7 +700,8 @@ class TestListModels:
         )
         from inference_proxy.config.dependencies import get_settings
 
-        client.app.dependency_overrides[get_settings] = lambda: overrides
+        app = cast(Any, client.app)
+        app.dependency_overrides[get_settings] = lambda: overrides
 
         data = client.get("/v1/models").json()["data"]
 
