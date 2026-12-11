@@ -88,6 +88,16 @@ pricing:
   output_rate_per_mtok: 10.0
   model_label: claude-sonnet-5
 
+model_metadata:
+  # Static per-model metadata advertised on GET /v1/models (RFE #307),
+  # keyed by served model id. Every field is optional and overrides the
+  # values the gateway derives from runtime state (launch/serving context
+  # window, display name); use it for facts the gateway cannot observe:
+  # input modalities, reasoning levels, the output cap. Omit the section's
+  # models to advertise derivation alone.
+  models: {}
+
+
 ssh:
   # Node provisioning access; all hosts use the same key and username.
   key_path: ~/.ssh/id_rsa

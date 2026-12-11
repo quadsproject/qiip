@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from pytest_httpx import HTTPXMock, IteratorStream
 
 from inference_proxy.api.routes import _record_failure_and_trip
+from inference_proxy.config.settings import Settings
 from inference_proxy.discovery.registry import NodeRegistry
 from inference_proxy.models.node import Node, NodeStatus
 from inference_proxy.resilience.circuit_breaker import CircuitBreakerRegistry
@@ -35,6 +36,7 @@ def _make_node(
     status: NodeStatus = NodeStatus.HEALTHY,
     model: str = "llama-3",
     owner: str = "",
+    **extra: object,
 ) -> Node:
     """Create a test node with sensible defaults."""
     return Node(
@@ -43,6 +45,7 @@ def _make_node(
         status=status,
         model=model,
         owner=owner,
+        **extra,  # type: ignore[arg-type]
     )
 
 
@@ -433,8 +436,243 @@ class TestListModels:
 
         assert response.status_code == 200
         data = response.json()
-        assert data["object"] == "list"
-        assert data["data"] == []
+        assert data == {"object": "list", "data": []}
+
+    def test_list_models_derives_context_from_vllm_runtime(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+    ) -> None:
+        """A vLLM node's launch window, capped by the served value, lands on
+        the row; the display name hides artifact suffixes (RFE #307)."""
+        from datetime import UTC, datetime
+
+        from inference_proxy.models.node import (
+            VllmGPUState,
+            VllmMemoryEstimate,
+            VllmModelSelection,
+            VllmRuntimeEffective,
+            VllmRuntimeRequest,
+            VllmRuntimeState,
+            VllmServingVerification,
+        )
+
+        def _runtime(max_model_len: int, served: int | None) -> VllmRuntimeState:
+            return VllmRuntimeState(
+                requested=VllmRuntimeRequest(),
+                effective=VllmRuntimeEffective(
+                    model="qwen",
+                    model_selection=VllmModelSelection.AUTO,
+                    model_reason="test",
+                    tensor_parallel_size=1,
+                    max_model_len=max_model_len,
+                    max_num_batched_tokens=8192,
+                    gpu_memory_utilization=0.9,
+                ),
+                estimate=VllmMemoryEstimate(
+                    weights_mib=1,
+                    weights_per_gpu_mib=1,
+                    kv_cache_mib=1,
+                    runtime_overhead_mib=1,
+                    reserve_mib=1,
+                    usable_budget_mib=1,
+                    free_per_gpu_mib=1,
+                ),
+                reason="test",
+                gpus=(VllmGPUState(index=0, total_mib=1, used_mib=0, free_mib=1),),
+                serving=VllmServingVerification(
+                    served_model="qwen",
+                    runtime_version="0.26.0",
+                    model_max_model_len=served,
+                    process_id=1,
+                    process_age_seconds=1,
+                    task="serve",
+                    endpoint="10.0.1.100:8000",
+                    latency_ms=1,
+                    verified_at=datetime.now(UTC),
+                ),
+                observed_at=datetime.now(UTC),
+            )
+
+        test_registry.add(
+            _make_node(
+                node_id="node-vllm",
+                model="Qwen3-GGUF",
+                vllm_runtime=_runtime(131072, 65536),
+            )
+        )
+
+        data = client.get("/v1/models").json()["data"]
+
+        row = next(m for m in data if m["id"] == "Qwen3-GGUF")
+        # serving reported 65536 < launch 131072: the tighter value wins.
+        assert row["max_model_len"] == 65536
+        assert row["display_name"] == "Qwen3"
+        assert row["metadata"] == {"display_name": "Qwen3"}
+
+    def test_list_models_takes_min_context_across_nodes(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+    ) -> None:
+        """Two nodes serving one id with different windows advertise the
+        smaller one, the value every node honors (RFE #307)."""
+        from datetime import UTC, datetime
+
+        from inference_proxy.models.node import (
+            LlamaCppCacheType,
+            LlamaCppFlashAttention,
+            LlamaCppGPUState,
+            LlamaCppRuntimeEffective,
+            LlamaCppRuntimeRequest,
+            LlamaCppRuntimeState,
+            LlamaCppSizingMode,
+            VllmGPUState,
+            VllmMemoryEstimate,
+            VllmModelSelection,
+            VllmRuntimeEffective,
+            VllmRuntimeRequest,
+            VllmRuntimeState,
+        )
+
+        def _vllm(max_model_len: int) -> VllmRuntimeState:
+            return VllmRuntimeState(
+                requested=VllmRuntimeRequest(),
+                effective=VllmRuntimeEffective(
+                    model="hybrid",
+                    model_selection=VllmModelSelection.AUTO,
+                    model_reason="t",
+                    tensor_parallel_size=1,
+                    max_model_len=max_model_len,
+                    max_num_batched_tokens=8192,
+                    gpu_memory_utilization=0.9,
+                ),
+                estimate=VllmMemoryEstimate(
+                    weights_mib=1,
+                    weights_per_gpu_mib=1,
+                    kv_cache_mib=1,
+                    runtime_overhead_mib=1,
+                    reserve_mib=1,
+                    usable_budget_mib=1,
+                    free_per_gpu_mib=1,
+                ),
+                reason="t",
+                gpus=(VllmGPUState(index=0, total_mib=1, used_mib=0, free_mib=1),),
+                observed_at=datetime.now(UTC),
+            )
+
+        llama = LlamaCppRuntimeState(
+            requested=LlamaCppRuntimeRequest(
+                sizing=LlamaCppSizingMode.AUTO, fit_target_mib=512
+            ),
+            effective=LlamaCppRuntimeEffective(
+                train_context=32768,
+                context_per_slot=32768,
+                slot_context_limit=32768,
+                slots=1,
+                aggregate_context=32768,
+                cache_type_k=LlamaCppCacheType.F16,
+                cache_type_v=LlamaCppCacheType.F16,
+                flash_attn=LlamaCppFlashAttention.ON,
+                kv_unified=True,
+                gpu_layers=1,
+                total_layers=2,
+            ),
+            gpus=(LlamaCppGPUState(index=0, total_mib=24576, used_mib=1, free_mib=1),),
+            observed_at=datetime.now(UTC),
+        )
+        test_registry.add(
+            _make_node(node_id="n1", model="hybrid", llamacpp_runtime=llama)
+        )
+        test_registry.add(
+            _make_node(
+                node_id="n2",
+                endpoint="10.0.1.101:8000",
+                model="hybrid",
+                vllm_runtime=_vllm(8192),
+            )
+        )
+
+        data = client.get("/v1/models").json()["data"]
+
+        row = next(m for m in data if m["id"] == "hybrid")
+        assert row["max_model_len"] == 8192  # min(32768, 8192)
+        # llama.cpp managed profiles are text-only; the vLLM node's absence
+        # of modality data must not erase that.
+        assert row["input_modalities"] == ["text"]
+
+    def test_list_models_config_overrides_derived(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+        test_settings: Settings,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """model_metadata configuration wins field-by-field over the
+        derived values and fills the gaps the gateway cannot see
+        (RFE #307)."""
+        from inference_proxy.config.settings import (
+            ModelMetadataEntry,
+            ModelMetadataSettings,
+        )
+
+        test_registry.add(_make_node(node_id="node-meta", model="glm-flash"))
+
+        overrides = test_settings.model_copy(
+            deep=True,
+            update={
+                "model_metadata": ModelMetadataSettings(
+                    models={
+                        "glm-flash": ModelMetadataEntry(
+                            display_name="GLM Flash (edge)",
+                            max_model_len=1_048_576,
+                            max_output_tokens=65_536,
+                            input_modalities=["text", "image"],
+                            reasoning=True,
+                            supported_reasoning_levels=["low", "max"],
+                            default_reasoning_level="max",
+                        )
+                    }
+                )
+            },
+        )
+        from inference_proxy.config.dependencies import get_settings
+
+        client.app.dependency_overrides[get_settings] = lambda: overrides
+
+        data = client.get("/v1/models").json()["data"]
+
+        row = next(m for m in data if m["id"] == "glm-flash")
+        assert row["max_model_len"] == 1_048_576
+        assert row["max_output_tokens"] == 65_536
+        assert row["input_modalities"] == ["text", "image"]
+        assert row["reasoning"] is True
+        assert row["supported_reasoning_levels"] == ["low", "max"]
+        assert row["default_reasoning_level"] == "max"
+        assert row["display_name"] == "GLM Flash (edge)"
+        assert row["metadata"]["display_name"] == "GLM Flash (edge)"
+
+    def test_list_models_without_runtime_state_stays_lean(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+    ) -> None:
+        """Adopted nodes without runtime telemetry derive only a display
+        name; no context window is invented (RFE #307)."""
+        test_registry.add(_make_node(node_id="node-bare", model="adopted-srv"))
+
+        data = client.get("/v1/models").json()["data"]
+
+        row = next(m for m in data if m["id"] == "adopted-srv")
+        assert set(row) == {
+            "id",
+            "object",
+            "created",
+            "owned_by",
+            "display_name",
+            "metadata",
+        }
+        assert row["display_name"] == "adopted-srv"
 
     def test_list_models_deduplicates(
         self,

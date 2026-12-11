@@ -70,7 +70,8 @@ from inference_proxy.config.dependencies import (
     get_request_metrics,
     get_settings,
 )
-from inference_proxy.config.settings import Settings
+from inference_proxy.config.settings import ModelMetadataEntry, Settings
+from inference_proxy.models.display import model_display_name
 from inference_proxy.models.endpoint import build_backend_url
 from inference_proxy.models.node import Node, NodeStatus
 from inference_proxy.models.openai import (
@@ -89,6 +90,76 @@ from inference_proxy.routing.node_selector import (
 from inference_proxy.routing.request_metrics import RequestMetrics
 
 logger = structlog.get_logger()
+
+# Row shape for /v1/models: base identity fields plus the additive metadata
+# (RFE #307). Values are strings, ints, bools, or lists of strings.
+ModelRow = dict[str, str | int | bool | list[str] | dict[str, str]]
+
+
+def _derived_model_metadata(node: Node) -> dict[str, object]:
+    """Derive per-model facts from the runtime state the gateway verified.
+
+    Returns only what this node's engine actually observed; callers merge
+    across nodes and let configuration override every key (RFE #307).
+    """
+    observed: dict[str, object] = {}
+    runtime = node.vllm_runtime
+    if runtime is not None:
+        # The launch setting the plan authorized and the node used; the
+        # serving verification's reported value is the tighter truth when
+        # the model capped itself below the launch ceiling. Absent
+        # verification leaves the launch window.
+        served = (
+            runtime.serving.model_max_model_len if runtime.serving is not None else None
+        )
+        observed["max_model_len"] = min(
+            runtime.effective.max_model_len,
+            served or runtime.effective.max_model_len,
+        )
+    llamacpp = node.llamacpp_runtime
+    if llamacpp is not None:
+        observed["max_model_len"] = llamacpp.effective.slot_context_limit
+        # Managed profiles launch with --no-mmproj: text-only today.
+        observed["input_modalities"] = ["text"]
+    if node.name:
+        observed["display_name"] = node.name
+    else:
+        observed["display_name"] = model_display_name(node.model)
+    return observed
+
+
+def _merge_model_row(
+    base: ModelRow,
+    derived: dict[str, object],
+    configured: ModelMetadataEntry | None,
+) -> ModelRow:
+    """Merge derived then configured metadata into one /v1/models row.
+
+    Precedence: explicit ``model_metadata`` configuration wins over the
+    gateway's derivation, which wins over the bare identity (RFE #307).
+    ``display_name`` is mirrored under ``metadata`` for clients that read
+    the nested form.
+    """
+    row: ModelRow = dict(base)
+    metadata: dict[str, str] = {}
+    configured_fields = (
+        {k: v for k, v in configured.model_dump().items() if v is not None}
+        if configured is not None
+        else {}
+    )
+    for source in (derived, configured_fields):
+        for key, value in source.items():
+            if value is None:
+                continue
+            if key == "display_name":
+                row["display_name"] = value
+                metadata["display_name"] = str(value)
+                continue
+            row[key] = value  # type: ignore[literal-required]
+    if metadata:
+        row["metadata"] = metadata
+    return row
+
 
 router = APIRouter()
 
@@ -859,6 +930,7 @@ async def list_models(
     starlette_request: StarletteRequest,
     node_selector: NodeSelector = Depends(get_node_selector),
     usage_store: AuthStore = Depends(get_auth_store),
+    settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
     """Return an OpenAI-compatible list of available models.
 
@@ -866,9 +938,16 @@ async def list_models(
     deduplicating by model name.  DRAINING nodes are excluded so
     clients only see models that can accept new requests.  Nodes owned
     by a user are private (RFE #107) and their models are not listed.
+
+    Each row carries additive metadata (RFE #307): the context window
+    and label derived from the runtime state the gateway verified, plus
+    any ``model_metadata`` configuration for the id. Observed context is
+    the minimum across a model's nodes, the value every node honors; the
+    same field derived per engine, explicit configuration always wins.
     """
     nodes = node_selector._registry.get_all()
-    models_seen: dict[str, dict[str, str | int]] = {}
+    models_seen: dict[str, ModelRow] = {}
+    derived_by_model: dict[str, dict[str, object]] = {}
     model_scope = await _presented_model_scope(starlette_request, usage_store)
 
     for node in nodes:
@@ -880,18 +959,36 @@ async def list_models(
             continue
         if node.owner:
             continue
-        if node.model and node.model not in models_seen:
+        if not node.model:
+            continue
+        if node.model not in models_seen:
             models_seen[node.model] = {
                 "id": node.model,
                 "object": "model",
                 "created": 0,
                 "owned_by": node.engine,
             }
+        observed = _derived_model_metadata(node)
+        known = derived_by_model.get(node.model, {})
+        for key, value in observed.items():
+            if key == "max_model_len":
+                # Heterogeneous fleets: the minimum window is the only one
+                # every node serving the id honors.
+                prior = known.get("max_model_len")
+                known["max_model_len"] = min(prior, value) if prior else value
+            elif key not in known:
+                known[key] = value
+        derived_by_model[node.model] = known
 
+    configured = settings.model_metadata.models
+    rows = [
+        _merge_model_row(row, derived_by_model[row["id"]], configured.get(row["id"]))
+        for row in models_seen.values()
+    ]
     return JSONResponse(
         content={
             "object": "list",
-            "data": list(models_seen.values()),
+            "data": rows,
         }
     )
 
