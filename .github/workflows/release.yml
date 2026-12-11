@@ -273,7 +273,7 @@ jobs:
       nvr: ${{ steps.submit.outputs.nvr }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container: fedora:43
+    container: fedora:latest
     permissions:
       contents: read
     steps:
