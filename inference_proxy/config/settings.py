@@ -20,7 +20,14 @@ from typing import Literal, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -280,6 +287,42 @@ class PricingSettings(BaseModel):
         if value != value.strip():
             raise ValueError("pricing.model_label must not have surrounding whitespace")
         return value
+
+
+class ModelMetadataEntry(BaseModel):
+    """Operator-supplied metadata for one served model id (RFE #307).
+
+    Every field is optional: an entry may fill a single gap (e.g. only
+    ``input_modalities`` for a vision model) or override the values the
+    gateway derives from runtime state. Explicit configuration always wins
+    over derived values so an operator can correct an observed number.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=256)
+    max_model_len: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    input_modalities: list[Literal["text", "image", "audio", "video"]] | None = None
+    reasoning: bool | None = None
+    supported_reasoning_levels: list[str] | None = Field(
+        default=None, min_length=1, max_length=16
+    )
+    default_reasoning_level: str | None = Field(default=None, max_length=32)
+
+
+class ModelMetadataSettings(BaseModel):
+    """Per-model static metadata advertised on ``/v1/models`` (RFE #307).
+
+    Keyed by served model id; values merge into the model rows after the
+    gateway's own derivation, overriding them field by field. The map stays
+    empty by default: a deployment only describes what the gateway cannot
+    observe on its own.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    models: dict[str, ModelMetadataEntry] = Field(default_factory=dict)
 
 
 class SSHSettings(BaseModel):
@@ -1280,6 +1323,7 @@ class Settings(BaseSettings):
     admin: AdminSettings
     dashboard: DashboardSettings = DashboardSettings()
     pricing: PricingSettings = PricingSettings()
+    model_metadata: ModelMetadataSettings = ModelMetadataSettings()
     ssh: SSHSettings = SSHSettings()
     provisioning: ProvisioningSettings = ProvisioningSettings()
     quads: QUADSSettings = QUADSSettings()
