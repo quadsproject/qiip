@@ -2,6 +2,104 @@
 
 <!-- version list -->
 
+## v0.3.0 (2026-12-11)
+
+### Bug Fixes
+
+- 400 on date overflow and drop rejected timezone names
+  ([`5adbaf4`](https://github.com/quadsproject/qiip/commit/5adbaf42c41c8870a604bc9e5f054763a195b282))
+
+- Disable timezone in All mode and keep the month picker fresh
+  ([`cb06ed2`](https://github.com/quadsproject/qiip/commit/cb06ed2615ef5388be91784d60e88a5a9216b08e))
+
+- Finish the chat-to-profile token flow and help links
+  ([`f572184`](https://github.com/quadsproject/qiip/commit/f5721846adff98929517b39fadd15807e313f402))
+
+- Hide the personal token option for trust-list viewers
+  ([`98ce5e4`](https://github.com/quadsproject/qiip/commit/98ce5e4af32f1de39be1b25c3f0f662439593fdc))
+
+- Hide the pin picker for personal tokens on profile
+  ([`8225089`](https://github.com/quadsproject/qiip/commit/82250891c7ab0356babb4c31dfbc8e2f5622754c))
+
+- Keep pickers on the mode before the first render
+  ([`727981b`](https://github.com/quadsproject/qiip/commit/727981bd1d00bb9450fa6309ce42e585527bf3dc))
+
+- Keep the profile Create button anchored when pinning hides
+  ([`74cc429`](https://github.com/quadsproject/qiip/commit/74cc4292fe2d184c20297847efb20ae031a02ac1))
+
+- Keep trust-list playground and explain personal replacement
+  ([`9397583`](https://github.com/quadsproject/qiip/commit/9397583183d8fb6dab3cde96e794a04ad1d8c69a))
+
+- Leaderboard and personal-token follow-ups from merged PRs
+  ([`0946292`](https://github.com/quadsproject/qiip/commit/0946292f40439ec50e1638152e47505c36adbaad))
+
+- Leaderboard month range, created_at index, and strict bounds
+  ([`5ee2d43`](https://github.com/quadsproject/qiip/commit/5ee2d433e85db6545e6eb43646ec523ab1cf6efa))
+
+- Let admins chat on a personal token, offer one if missing
+  ([`6ac39df`](https://github.com/quadsproject/qiip/commit/6ac39dfc086cf5a60f1a0cc20096af3b238cf476))
+
+- Prune browser-invalid timezones and drop empty range bounds
+  ([`1bda786`](https://github.com/quadsproject/qiip/commit/1bda7862de4444d98036a0347a0e67695b4ba32b))
+
+- Review follow-ups for the four-issue PR
+  ([`43ce96a`](https://github.com/quadsproject/qiip/commit/43ce96adff22e49fac8c95a5c40fbdef235466cd))
+
+- Sync filter controls on the winning success too
+  ([`67200c1`](https://github.com/quadsproject/qiip/commit/67200c126681d1fd08c9a3fc678df0914b7c64bb))
+
+### Chores
+
+- Refresh uv.lock after version bump
+  ([`c9b9024`](https://github.com/quadsproject/qiip/commit/c9b9024153823193bc664d16dd2dc2638110f3f3))
+
+- Refresh uv.lock after version bump
+  ([`847eaba`](https://github.com/quadsproject/qiip/commit/847eaba3f18511764fa6362b0076de7a64f32de2))
+
+- Refresh uv.lock after version bump
+  ([`43faeb8`](https://github.com/quadsproject/qiip/commit/43faeb8ac611344b63b15a8b6ad7cccd8dd58052))
+
+### Code Style
+
+- Collapse one-line raise to satisfy ruff format
+  ([`6791df5`](https://github.com/quadsproject/qiip/commit/6791df599626d5ce3dbcac190c8d7b14517be934))
+
+### Documentation
+
+- Cover legacy-token admins and refresh chat notes
+  ([`dd437a7`](https://github.com/quadsproject/qiip/commit/dd437a7c810f65eec6142f45f9bf56e8dd8caa8d))
+
+### Features
+
+- Add date range filtering to the leaderboard
+  ([`4a4ef4a`](https://github.com/quadsproject/qiip/commit/4a4ef4ad370481ecd0b8a5d7bd5e1da6526d1fcd))
+
+### Refactoring
+
+- Derive the personal token option on the server
+  ([`97e679d`](https://github.com/quadsproject/qiip/commit/97e679d7bdb4187e17da07b3373a71c72292eb5c))
+
+### Testing
+
+- Assert the zone control restores before the first render
+  ([`99fb9a1`](https://github.com/quadsproject/qiip/commit/99fb9a1eb95e002ede55c8b2da01f1188afa1a91))
+
+- Key the mock widen exclusion on the include_admins param
+  ([`4d82b2a`](https://github.com/quadsproject/qiip/commit/4d82b2a3a5e28eca360918749d316c0c15f3334d))
+
+- Make the personal option precedence case directional
+  ([`416067b`](https://github.com/quadsproject/qiip/commit/416067bf5e42df6518732fefe3ade6dcfee4556c))
+
+- Pin purpose on both admin token surfaces
+  ([`c57e3f4`](https://github.com/quadsproject/qiip/commit/c57e3f44aa644fafe3adad57355c1c07e2261b86))
+
+- Pin the COALESCE leaderboard tie-break
+  ([`fb79483`](https://github.com/quadsproject/qiip/commit/fb79483e9cefa26580d5909e7364806f567eda0a))
+
+- Serve filtered URLs so filter tests exercise full rendering
+  ([`88ded38`](https://github.com/quadsproject/qiip/commit/88ded38420ca3e8d0f2c64c1cca6774e69eb16f7))
+
+
 ## v0.3.0-dev.2 (2026-12-10)
 
 ### Bug Fixes
