@@ -2,7 +2,7 @@
 name = "inference-proxy"
 version = "0.3.0-dev.2"
 description = "QUADS LLM Inference Proxy - routes requests to vLLM nodes"
-requires-python = ">=3.12,<3.15"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.135,<1.0",
     "uvicorn>=0.45",
