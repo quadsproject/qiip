@@ -654,9 +654,11 @@ class TestListModels:
                 ),
             )
 
-        test_registry.add(_vllm("m1", 8192))
-        test_registry.add(_vllm("m2", 16384))
-        test_registry.add(_vllm("m3", 32768))
+        # The minimum is neither the first nor the last registration, so a
+        # first-seen-wins or last-seen-wins regression fails this test.
+        test_registry.add(_vllm("m1", 32768))
+        test_registry.add(_vllm("m2", 8192))
+        test_registry.add(_vllm("m3", 16384))
 
         data = client.get("/v1/models").json()["data"]
 
@@ -714,6 +716,13 @@ class TestListModels:
         assert row["default_reasoning_level"] == "max"
         assert row["display_name"] == "GLM Flash (edge)"
         assert row["metadata"]["display_name"] == "GLM Flash (edge)"
+        # Non-string mirrors are JSON text, not Python repr (PR #309 review).
+        assert row["metadata"]["max_model_len"] == "1048576"
+        assert row["metadata"]["max_output_tokens"] == "65536"
+        assert row["metadata"]["input_modalities"] == '["text", "image"]'
+        assert row["metadata"]["reasoning"] == "true"
+        assert row["metadata"]["supported_reasoning_levels"] == '["low", "max"]'
+        assert row["metadata"]["default_reasoning_level"] == "max"
 
     def test_list_models_without_runtime_state_stays_lean(
         self,
@@ -736,6 +745,80 @@ class TestListModels:
             "metadata",
         }
         assert row["display_name"] == "adopted-srv"
+
+    def test_list_models_prefers_operator_name_over_generic_label(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+    ) -> None:
+        """An operator-set Node.name wins over the generic label regardless
+        of registration order; the first operator label wins among several
+        (PR #309 review)."""
+        test_registry.add(_make_node(node_id="unnamed", model="GLM-5.3-Flash-EXL3"))
+        test_registry.add(
+            _make_node(
+                node_id="named",
+                endpoint="10.0.1.101:8000",
+                model="GLM-5.3-Flash-EXL3",
+                name="GLM (DGX)",
+            )
+        )
+
+        row = client.get("/v1/models").json()["data"][0]
+        assert row["display_name"] == "GLM (DGX)"
+        assert row["metadata"]["display_name"] == "GLM (DGX)"
+
+        test_registry.add(
+            _make_node(
+                node_id="named-2",
+                endpoint="10.0.1.102:8000",
+                model="GLM-5.3-Flash-EXL3",
+                name="GLM (other)",
+            )
+        )
+        assert client.get("/v1/models").json()["data"][0]["display_name"] == "GLM (DGX)"
+
+    def test_list_models_clamps_profile_llamacpp_context_like_onboarding(
+        self,
+        client: TestClient,
+        test_registry: NodeRegistry,
+    ) -> None:
+        """A profile-launched llama.cpp node advertises the onboarding
+        clamp min(profile.context, slot_context_limit), not the wider
+        unified-KV aggregate (PR #309 review)."""
+        from inference_proxy.models.node import InferenceEngine
+        from inference_proxy.placement.catalog import BUILTIN_PROFILES
+        from tests.provisioning.test_llamacpp_relaunch import _runtime
+
+        profile = BUILTIN_PROFILES[0]
+        request = profile.runtime_request(
+            reserve_mib=256,
+            draft_artifact_id="a" * 64 if profile.draft else None,
+            gpu_class="l4",
+        )
+        base = _runtime(request)
+        runtime = base.model_copy(
+            update={
+                "effective": base.effective.model_copy(
+                    update={"slot_context_limit": profile.context + 255}
+                )
+            }
+        )
+        test_registry.add(
+            _make_node(
+                node_id="profile-host",
+                model=profile.target.repo_id,
+                engine=InferenceEngine.LLAMA_CPP,
+                llamacpp_runtime=runtime,
+            )
+        )
+
+        row = next(
+            m
+            for m in client.get("/v1/models").json()["data"]
+            if m["id"] == profile.target.repo_id
+        )
+        assert row["max_model_len"] == profile.context
 
     def test_list_models_deduplicates(
         self,

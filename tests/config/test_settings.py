@@ -23,6 +23,8 @@ from inference_proxy.config.settings import (
     HuggingFaceSettings,
     LLMFitSettings,
     LoggingSettings,
+    ModelMetadataEntry,
+    ModelMetadataSettings,
     OAuthSettings,
     PricingSettings,
     ProvisioningSettings,
@@ -1018,6 +1020,48 @@ class TestRedfishBmcCredentials:
                     },
                 }
             )
+
+
+class TestModelMetadataSettings:
+    def test_keys_are_stripped_and_case_is_preserved(self) -> None:
+        settings = ModelMetadataSettings.model_validate(
+            {
+                "models": {
+                    " glm-flash ": {"display_name": "GLM"},
+                    "GLM-Flash": {"display_name": "GLM caps"},
+                }
+            }
+        )
+        assert list(settings.models) == ["glm-flash", "GLM-Flash"]
+        assert settings.models["glm-flash"].display_name == "GLM"
+
+    @pytest.mark.parametrize("key", ["", "   "], ids=["empty", "blank"])
+    def test_key_that_can_never_match_is_rejected(self, key: str) -> None:
+        with pytest.raises(ValidationError, match="must not be empty"):
+            ModelMetadataSettings.model_validate({"models": {key: {}}})
+
+    def test_duplicate_after_trim_is_rejected(self) -> None:
+        with pytest.raises(
+            ValidationError, match="duplicates 'glm-flash' after trimming"
+        ):
+            ModelMetadataSettings.model_validate(
+                {
+                    "models": {
+                        "glm-flash": {"display_name": "one"},
+                        " glm-flash ": {"display_name": "two"},
+                    }
+                }
+            )
+
+    def test_unknown_setting_key_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            ModelMetadataSettings.model_validate(
+                {"modles": {"glm-flash": {"display_name": "GLM"}}}
+            )
+
+    def test_unknown_entry_key_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            ModelMetadataEntry.model_validate({"display_nam": "GLM"})
 
 
 @pytest.mark.parametrize(

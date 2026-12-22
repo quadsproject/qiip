@@ -57,14 +57,14 @@ from inference_proxy.config.dependencies import (
 from inference_proxy.config.settings import Settings
 from inference_proxy.discovery.registry import NodeRegistry
 from inference_proxy.models.display import model_display_name
-from inference_proxy.models.node import InferenceEngine, NodeStatus
+from inference_proxy.models.node import NodeStatus
 from inference_proxy.onboarding.harness import HARNESSES, Harness, get_harness
 from inference_proxy.onboarding.script import (
     HEREDOC_DELIMITER,
     render_expired_script,
     render_setup_script,
 )
-from inference_proxy.placement.catalog import BUILTIN_PROFILES
+from inference_proxy.placement.catalog import managed_llamacpp_context
 
 logger = structlog.get_logger()
 
@@ -201,7 +201,6 @@ def _model_details(
             user.email, user.issuer, settings, nodes, is_admin=user.is_admin
         )
     )
-    profiles = {(p.profile_id, p.version): p for p in BUILTIN_PROFILES}
     details: dict[str, dict[str, object]] = {}
     for model in models:
         limits: list[int] = []
@@ -212,24 +211,19 @@ def _model_details(
                 or node.status != NodeStatus.HEALTHY
             ):
                 continue
-            runtime = node.llamacpp_runtime
-            configured = runtime.requested.profile if runtime else None
-            profile = (
-                profiles.get((configured.profile_id, configured.profile_version))
-                if configured
-                else None
-            )
             # A shared alias may also route to a custom or self-setup runtime.
             # Do not present a profile's limits as a promise for those routes.
-            if node.engine != InferenceEngine.LLAMA_CPP or not runtime or not profile:
+            context = managed_llamacpp_context(node)
+            if context is None:
                 limits = []
                 break
-            limits.append(min(profile.context, runtime.effective.slot_context_limit))
+            limits.append(context)
         if limits:
             details[model] = {
                 "context_tokens": min(limits),
-                # All four catalog profiles explicitly launch with --no-mmproj
-                # in auto-llamacpp/start-llamacpp.sh's managed profile path.
+                # QIIP launches llama.cpp from a local GGUF and never passes
+                # --mmproj, so no vision projector loads; the model is
+                # text-only today.
                 "input_modalities": ["text"],
             }
     return details

@@ -80,6 +80,7 @@ from inference_proxy.models.openai import (
     ErrorDetail,
     ErrorResponse,
 )
+from inference_proxy.placement.catalog import managed_llamacpp_context
 from inference_proxy.proxy.client import ProxyClient
 from inference_proxy.resilience.circuit_breaker import CircuitBreakerRegistry
 from inference_proxy.routing.node_selector import (
@@ -97,7 +98,6 @@ logger = structlog.get_logger()
 # mirrors under ``metadata``.
 MetadataValue = str | int | bool | list[str]
 ModelRow = dict[str, str | int | bool | list[str] | dict[str, str]]
-_DERIVED_KEYS = ("max_model_len", "display_name", "input_modalities")
 _METADATIZED_KEYS = frozenset(
     {
         "display_name",
@@ -133,13 +133,21 @@ def _derived_model_metadata(node: Node) -> dict[str, MetadataValue]:
         )
     llamacpp = node.llamacpp_runtime
     if llamacpp is not None:
-        observed["max_model_len"] = llamacpp.effective.slot_context_limit
-        # Managed profiles launch with --no-mmproj: text-only today.
+        # Profile-launched nodes use the onboarding view's clamp: the
+        # catalog context is the measured configuration, while unified-KV
+        # aggregate context may exceed it by up to 255 tokens. Custom or
+        # self-setup nodes without a catalog profile report the verified
+        # runtime limit directly.
+        managed = managed_llamacpp_context(node)
+        observed["max_model_len"] = (
+            managed if managed is not None else llamacpp.effective.slot_context_limit
+        )
+        # QIIP launches llama.cpp from a local GGUF and never passes
+        # --mmproj, so no vision projector loads. --no-mmproj only suppresses
+        # the Hugging Face projector auto-download, not a supplied projector.
         observed["input_modalities"] = ["text"]
     if node.name:
         observed["display_name"] = node.name
-    else:
-        observed["display_name"] = model_display_name(node.model)
     return observed
 
 
@@ -150,7 +158,11 @@ def _merge_into(
 
     Numeric context windows take the minimum across the nodes serving the
     id, the only window every node honors; every other key keeps its
-    first-seen value (RFE #307).
+    first-seen value (RFE #307). ``display_name`` is only derived for
+    nodes with an operator-set ``name`` (the generic fallback is applied
+    after merging), so an operator label wins over the fallback regardless
+    of node order; between two operator labels the first registered node
+    wins.
     """
     for key, value in fresh.items():
         if key == "max_model_len":
@@ -187,7 +199,10 @@ def _merge_model_row(
                 raw if isinstance(raw, (str, int, bool, list)) else str(raw)
             )
             if key in _METADATIZED_KEYS:
-                metadata[key] = str(value) if not isinstance(value, str) else value
+                # Strings mirror verbatim; non-strings mirror as JSON text
+                # (lists as ["a","b"], bools as true/false) so clients can
+                # parse the nested form instead of reading Python repr.
+                metadata[key] = value if isinstance(value, str) else json.dumps(value)
             row[key] = value
     if metadata:
         row["metadata"] = metadata
@@ -977,6 +992,14 @@ async def list_models(
     any ``model_metadata`` configuration for the id. Observed context is
     the minimum across a model's nodes, the value every node honors; the
     same field derived per engine, explicit configuration always wins.
+    Profile-launched llama.cpp nodes are clamped to the catalog profile
+    context exactly as the onboarding view does; a custom/self-setup
+    llama.cpp node without a catalog profile reports its verified runtime
+    limit, so a mixed fleet still advertises the minimum across every
+    eligible node (onboarding only promises catalog-profile limits).
+    ``display_name`` prefers an operator-set ``Node.name`` over the
+    generic label; this endpoint is unauthenticated, so that name is
+    public and must stay a cosmetic label.
     """
     nodes = node_selector._registry.get_all()
     models_seen: dict[str, ModelRow] = {}
@@ -1006,6 +1029,11 @@ async def list_models(
         # the minimum (issue review, PR #309).
         known = derived_by_model.setdefault(node.model, {})
         _merge_into(known, _derived_model_metadata(node))
+
+    for model_id, derived in derived_by_model.items():
+        # The generic label is the last resort: an operator-set Node.name
+        # wins regardless of node registration order.
+        derived.setdefault("display_name", model_display_name(model_id))
 
     configured = settings.model_metadata.models
     rows = [

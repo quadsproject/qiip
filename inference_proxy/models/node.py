@@ -584,6 +584,9 @@ class Node(BaseModel):
         node_id: Unique identifier for the node.
         name: Optional operator-facing display name (e.g. a friendly label for
             an admin-only server). Empty means the node id is used for display.
+            For eligible nodes it is also advertised publicly as
+            ``display_name`` on the unauthenticated ``GET /v1/models``
+            listing, so keep it a cosmetic label rather than a secret.
         endpoint: HTTP endpoint (host:port) for the inference server.
         status: Current health status of the node.
         model: Name of the model being served.

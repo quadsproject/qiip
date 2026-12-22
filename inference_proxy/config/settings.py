@@ -320,9 +320,35 @@ class ModelMetadataSettings(BaseModel):
     observe on its own.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     models: dict[str, ModelMetadataEntry] = Field(default_factory=dict)
+
+    @field_validator("models", mode="after")
+    @classmethod
+    def keys_are_normalized(
+        cls, value: dict[str, ModelMetadataEntry]
+    ) -> dict[str, ModelMetadataEntry]:
+        """Strip surrounding whitespace and reject keys that can never match.
+
+        Model ids are case-sensitive, so only surrounding whitespace is
+        folded (unlike ``redfish.bmc_credentials``, which lowercases host
+        names). A key that strips to empty can never match a served id, and
+        keys that differ only by surrounding whitespace would silently shadow
+        the last one; both are startup errors instead of quiet misses.
+        """
+        normalized: dict[str, ModelMetadataEntry] = {}
+        for key, entry in value.items():
+            cleaned = key.strip()
+            if not cleaned:
+                raise ValueError("model_metadata.models keys must not be empty")
+            if cleaned in normalized:
+                raise ValueError(
+                    f"model_metadata.models key {key!r} duplicates "
+                    f"{cleaned!r} after trimming whitespace"
+                )
+            normalized[cleaned] = entry
+        return normalized
 
 
 class SSHSettings(BaseModel):

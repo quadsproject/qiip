@@ -94,8 +94,17 @@ model_metadata:
   # values the gateway derives from runtime state (launch/serving context
   # window, display name); use it for facts the gateway cannot observe:
   # input modalities, reasoning levels, the output cap. Omit the section's
-  # models to advertise derivation alone.
-  models: {}
+  # models to advertise derivation alone. Keys are matched exactly after
+  # surrounding whitespace is stripped (model ids are case-sensitive).
+  models:
+    GLM-5.3-Flash-EXL3:
+      display_name: GLM-5.3-Flash-EXL3 (DGX/local/qiip)
+      max_model_len: 1048576
+      max_output_tokens: 65536
+      input_modalities: [text, image]
+      reasoning: true
+      supported_reasoning_levels: [low, high, max]
+      default_reasoning_level: max
 
 
 ssh:
