@@ -23,6 +23,8 @@ from inference_proxy.config.settings import (
     HuggingFaceSettings,
     LLMFitSettings,
     LoggingSettings,
+    ModelMetadataEntry,
+    ModelMetadataSettings,
     OAuthSettings,
     PricingSettings,
     ProvisioningSettings,
@@ -1017,6 +1019,118 @@ class TestRedfishBmcCredentials:
                         }
                     },
                 }
+            )
+
+
+class TestModelMetadataSettings:
+    def test_keys_are_stripped_and_case_is_preserved(self) -> None:
+        settings = ModelMetadataSettings.model_validate(
+            {
+                "models": {
+                    " glm-flash ": {"display_name": "GLM"},
+                    "GLM-Flash": {"display_name": "GLM caps"},
+                }
+            }
+        )
+        assert list(settings.models) == ["glm-flash", "GLM-Flash"]
+        assert settings.models["glm-flash"].display_name == "GLM"
+
+    @pytest.mark.parametrize("key", ["", "   "], ids=["empty", "blank"])
+    def test_key_that_can_never_match_is_rejected(self, key: str) -> None:
+        with pytest.raises(ValidationError, match="must not be empty"):
+            ModelMetadataSettings.model_validate({"models": {key: {}}})
+
+    def test_duplicate_after_trim_is_rejected(self) -> None:
+        with pytest.raises(
+            ValidationError, match="duplicates 'glm-flash' after trimming"
+        ):
+            ModelMetadataSettings.model_validate(
+                {
+                    "models": {
+                        "glm-flash": {"display_name": "one"},
+                        " glm-flash ": {"display_name": "two"},
+                    }
+                }
+            )
+
+    def test_unknown_setting_key_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            ModelMetadataSettings.model_validate(
+                {"modles": {"glm-flash": {"display_name": "GLM"}}}
+            )
+
+    def test_unknown_entry_key_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            ModelMetadataEntry.model_validate({"display_nam": "GLM"})
+
+    def test_reasoning_levels_are_trimmed(self) -> None:
+        entry = ModelMetadataEntry.model_validate(
+            {
+                "supported_reasoning_levels": [" low ", "max"],
+                "default_reasoning_level": " max ",
+            }
+        )
+        assert entry.supported_reasoning_levels == ["low", "max"]
+        assert entry.default_reasoning_level == "max"
+
+    @pytest.mark.parametrize("level", ["", "   "], ids=["empty", "blank"])
+    def test_blank_supported_reasoning_level_is_rejected(self, level: str) -> None:
+        with pytest.raises(ValidationError, match="must be non-empty"):
+            ModelMetadataEntry.model_validate({"supported_reasoning_levels": [level]})
+
+    def test_duplicate_supported_reasoning_level_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="must be unique"):
+            ModelMetadataEntry.model_validate(
+                {"supported_reasoning_levels": ["low", " low "]}
+            )
+
+    def test_overlong_supported_reasoning_level_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="at most 32 characters"):
+            ModelMetadataEntry.model_validate(
+                {"supported_reasoning_levels": ["x" * 33]}
+            )
+
+    @pytest.mark.parametrize("level", ["", "   "], ids=["empty", "blank"])
+    def test_blank_default_reasoning_level_is_rejected(self, level: str) -> None:
+        with pytest.raises(ValidationError, match="must not be empty"):
+            ModelMetadataEntry.model_validate({"default_reasoning_level": level})
+
+    def test_default_reasoning_level_must_be_supported(self) -> None:
+        with pytest.raises(ValidationError, match="must be one of"):
+            ModelMetadataEntry.model_validate(
+                {
+                    "supported_reasoning_levels": ["low", "max"],
+                    "default_reasoning_level": "high",
+                }
+            )
+
+    def test_default_reasoning_level_without_supported_list_is_allowed(self) -> None:
+        entry = ModelMetadataEntry.model_validate({"default_reasoning_level": "max"})
+        assert entry.default_reasoning_level == "max"
+
+    def test_input_modalities_are_trimmed(self) -> None:
+        entry = ModelMetadataEntry.model_validate(
+            {"input_modalities": [" text ", "image"]}
+        )
+        assert entry.input_modalities == ["text", "image"]
+
+    def test_empty_input_modalities_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="at least 1 item"):
+            ModelMetadataEntry.model_validate({"input_modalities": []})
+
+    @pytest.mark.parametrize("item", ["", "   "], ids=["empty", "blank"])
+    def test_blank_input_modality_is_rejected(self, item: str) -> None:
+        with pytest.raises(ValidationError, match="must be non-empty"):
+            ModelMetadataEntry.model_validate({"input_modalities": [item]})
+
+    def test_duplicate_input_modality_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="must be unique"):
+            ModelMetadataEntry.model_validate({"input_modalities": ["text", " text "]})
+
+    def test_unknown_input_modality_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            ModelMetadataEntry.model_validate(
+                {"input_modalities": ["text", "hologram"]}
             )
 
 

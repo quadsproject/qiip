@@ -20,12 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from inference_proxy.huggingface.artifacts import GGUFArtifact
 from inference_proxy.models.node import (
+    InferenceEngine,
     LlamaCppCacheType,
     LlamaCppProfileRuntime,
     LlamaCppRuntimeRequest,
     LlamaCppSampling,
     LlamaCppSizingMode,
     LlamaCppSpeculativeType,
+    Node,
 )
 
 CATALOG_VERSION = 1
@@ -383,3 +385,32 @@ def resolve_catalog(
 
 
 validate_catalog(BUILTIN_PROFILES)
+
+_PROFILES_BY_KEY: dict[tuple[str, int], ModelProfile] = {
+    (profile.profile_id, profile.version): profile for profile in BUILTIN_PROFILES
+}
+
+
+def managed_llamacpp_context(node: Node) -> int | None:
+    """Return the effective context of a profile-launched llama.cpp node.
+
+    Matches the node's runtime profile against the built-in catalog and
+    returns ``min(profile.context, runtime.effective.slot_context_limit)``.
+    That clamp is the onboarding view's promise: the catalog context is the
+    measured configuration, while the runtime's unified-KV aggregate context
+    can exceed it by up to 255 tokens. Returns None for nodes that are not
+    llama.cpp or were not launched from a catalog profile, so callers decide
+    whether to trust the raw runtime limit.
+    """
+    if node.engine != InferenceEngine.LLAMA_CPP:
+        return None
+    runtime = node.llamacpp_runtime
+    if runtime is None:
+        return None
+    configured = runtime.requested.profile
+    if configured is None:
+        return None
+    profile = _PROFILES_BY_KEY.get((configured.profile_id, configured.profile_version))
+    if profile is None:
+        return None
+    return min(profile.context, runtime.effective.slot_context_limit)

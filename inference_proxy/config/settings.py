@@ -20,7 +20,14 @@ from typing import Literal, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -280,6 +287,146 @@ class PricingSettings(BaseModel):
         if value != value.strip():
             raise ValueError("pricing.model_label must not have surrounding whitespace")
         return value
+
+
+class ModelMetadataEntry(BaseModel):
+    """Operator-supplied metadata for one served model id (RFE #307).
+
+    Every field is optional: an entry may fill a single gap (e.g. only
+    ``input_modalities`` for a vision model) or override the values the
+    gateway derives from runtime state. Explicit configuration always wins
+    over derived values so an operator can correct an observed number.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=256)
+    max_model_len: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    input_modalities: list[Literal["text", "image", "audio", "video"]] | None = Field(
+        default=None, min_length=1
+    )
+    reasoning: bool | None = None
+    supported_reasoning_levels: list[str] | None = Field(
+        default=None, min_length=1, max_length=16
+    )
+    default_reasoning_level: str | None = Field(default=None, max_length=32)
+
+    @field_validator("input_modalities", mode="before")
+    @classmethod
+    def input_modalities_are_trimmed_and_unique(cls, value: object) -> object:
+        """Require non-empty trimmed modality names without duplicates."""
+        if value is None or not isinstance(value, list):
+            return value
+        cleaned: list[object] = []
+        for item in value:
+            if isinstance(item, str):
+                item = item.strip()
+                if not item:
+                    raise ValueError(
+                        "model_metadata input_modalities entries must be non-empty"
+                    )
+            if item in cleaned:
+                raise ValueError(
+                    "model_metadata input_modalities entries must be unique "
+                    "after trimming whitespace"
+                )
+            cleaned.append(item)
+        return cleaned
+
+    @field_validator("supported_reasoning_levels")
+    @classmethod
+    def reasoning_levels_are_trimmed_and_unique(
+        cls, value: list[str] | None
+    ) -> list[str] | None:
+        """Require non-empty trimmed level names without duplicates."""
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for item in value:
+            level = item.strip()
+            if not level:
+                raise ValueError(
+                    "model_metadata supported_reasoning_levels entries must "
+                    "be non-empty"
+                )
+            if len(level) > 32:
+                raise ValueError(
+                    "model_metadata supported_reasoning_levels entries must "
+                    "be at most 32 characters"
+                )
+            if level in cleaned:
+                raise ValueError(
+                    "model_metadata supported_reasoning_levels entries must "
+                    "be unique after trimming whitespace"
+                )
+            cleaned.append(level)
+        return cleaned
+
+    @field_validator("default_reasoning_level")
+    @classmethod
+    def default_reasoning_level_is_trimmed(cls, value: str | None) -> str | None:
+        """Reject blank values and strip surrounding whitespace."""
+        if value is None:
+            return None
+        level = value.strip()
+        if not level:
+            raise ValueError("model_metadata default_reasoning_level must not be empty")
+        return level
+
+    @model_validator(mode="after")
+    def default_reasoning_level_is_supported(self) -> Self:
+        """A configured default must appear in a configured supported list."""
+        if (
+            self.default_reasoning_level is not None
+            and self.supported_reasoning_levels is not None
+            and self.default_reasoning_level not in self.supported_reasoning_levels
+        ):
+            raise ValueError(
+                "model_metadata default_reasoning_level must be one of "
+                "supported_reasoning_levels"
+            )
+        return self
+
+
+class ModelMetadataSettings(BaseModel):
+    """Per-model static metadata advertised on ``/v1/models`` (RFE #307).
+
+    Keyed by served model id; values merge into the model rows after the
+    gateway's own derivation, overriding them field by field. The map stays
+    empty by default: a deployment only describes what the gateway cannot
+    observe on its own.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    models: dict[str, ModelMetadataEntry] = Field(default_factory=dict)
+
+    @field_validator("models", mode="after")
+    @classmethod
+    def keys_are_normalized(
+        cls, value: dict[str, ModelMetadataEntry]
+    ) -> dict[str, ModelMetadataEntry]:
+        """Strip surrounding whitespace and reject keys that can never match.
+
+        Model ids are case-sensitive, so only surrounding whitespace is
+        folded (unlike ``redfish.bmc_credentials``, which lowercases host
+        names). A key that strips to empty can never match a served id, and
+        keys that differ only by surrounding whitespace would silently shadow
+        the last one; both are startup errors instead of quiet misses.
+        """
+        normalized: dict[str, ModelMetadataEntry] = {}
+        for key, entry in value.items():
+            cleaned = key.strip()
+            if not cleaned:
+                raise ValueError("model_metadata.models keys must not be empty")
+            if cleaned in normalized:
+                raise ValueError(
+                    f"model_metadata.models key {key!r} duplicates "
+                    f"{cleaned!r} after trimming whitespace"
+                )
+            normalized[cleaned] = entry
+        return normalized
 
 
 class SSHSettings(BaseModel):
@@ -1280,6 +1427,7 @@ class Settings(BaseSettings):
     admin: AdminSettings
     dashboard: DashboardSettings = DashboardSettings()
     pricing: PricingSettings = PricingSettings()
+    model_metadata: ModelMetadataSettings = ModelMetadataSettings()
     ssh: SSHSettings = SSHSettings()
     provisioning: ProvisioningSettings = ProvisioningSettings()
     quads: QUADSSettings = QUADSSettings()

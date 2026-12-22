@@ -409,7 +409,7 @@ Public endpoints:
 | `POST` | `/v1/messages` | Anthropic Messages API (Claude Code) |
 | `POST` | `/v1/messages/count_tokens` | Anthropic token counting |
 | `POST` | `/v1/responses` | OpenAI Responses API (Codex) |
-| `GET` | `/v1/models` | List models available across healthy nodes |
+| `GET` | `/v1/models` | List models available across healthy nodes; each row carries additive metadata (`max_model_len`, `display_name`, and configured `model_metadata` fields plus a `metadata` mirror; RFE #307) |
 | `GET` | `/chat` | Browser chat playground (signed-in viewers; anonymous visitors get the sign-in page). A signed-in user chats on their own personal token (revealed per turn); a signed-in admin does the same and, when they own no personal token, the page says so and offers the profile token manager instead of sending an unattributed request (issue #294). The HTTP Basic/local admin and the full-access trust list keep the anonymous playground, which sends no credential and therefore only works while `auth.enforce_api_tokens` is off (the default); with enforcement on those viewers cannot chat |
 | `GET` | `/profile` | Profile page: Google sign-in, API-token manager, and per-token usage (signed-in normal users are redirected to `/start`) |
 | `GET` | `/start` | Onboarding wizard and token home for signed-in normal users (clipboard icon next to the token prefix copies the token); anonymous visitors get the sign-in page, admins are redirected to `/dashboard` |
@@ -1719,6 +1719,44 @@ are lowercased and surrounding whitespace is stripped; a key that is empty,
 has a leading dot, ends with a dot on a `labs` entry (a trailing dot on a
 `hosts` entry is stripped), or duplicates another after normalization is
 rejected at startup.
+
+### Model metadata
+
+`GET /v1/models` rows carry additive per-model metadata (RFE #307) so
+OpenAI-compatible clients can discover capabilities without local overrides.
+The gateway derives what it verified from node runtime state, and the optional
+`model_metadata` section supplies or overrides the rest.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `INFERENCE_PROXY_MODEL_METADATA__MODELS` | `{}` | Per-model static metadata keyed by served model id (JSON object); see `conf/qiip.yml.example` for a worked entry with all seven optional fields |
+
+Fields: `display_name`, `max_model_len`, `max_output_tokens`,
+`input_modalities` (`text`, `image`, `audio`, `video`), `reasoning`,
+`supported_reasoning_levels`, and `default_reasoning_level`. Explicit
+configuration wins field by field over derived values. Keys are matched
+exactly after surrounding whitespace is stripped (model ids are
+case-sensitive); empty keys, duplicates after trimming, and unknown keys at
+either level fail startup. Input modalities and reasoning levels are
+trimmed, non-empty, and unique; when both `supported_reasoning_levels` and
+`default_reasoning_level` are set, the default must appear in the supported
+list.
+
+Derived values: vLLM nodes advertise the launch `max_model_len` capped by the
+served `model_max_model_len`; profile-launched llama.cpp nodes advertise
+`min(profile.context, slot_context_limit)`, the same clamp the onboarding
+model details use, while custom/self-setup llama.cpp nodes report their
+verified `slot_context_limit`. Across nodes serving one model id,
+`max_model_len` is the minimum (the window every node honors) and other
+derived keys keep the first observation. `display_name` prefers an
+operator-set `Node.name` over the generic `model_display_name()` label; that
+name is public on this unauthenticated endpoint, so keep it a cosmetic label.
+Adopted nodes without runtime telemetry omit derived context fields rather
+than guessing.
+
+Every metadata field is also mirrored under `metadata` as JSON text (strings
+verbatim, numbers and booleans as `65536` / `true`, lists as `["low","max"]`)
+for clients that read the nested form.
 
 ## Architecture
 
