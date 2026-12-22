@@ -1108,6 +1108,31 @@ class TestModelMetadataSettings:
         entry = ModelMetadataEntry.model_validate({"default_reasoning_level": "max"})
         assert entry.default_reasoning_level == "max"
 
+    def test_input_modalities_are_trimmed(self) -> None:
+        entry = ModelMetadataEntry.model_validate(
+            {"input_modalities": [" text ", "image"]}
+        )
+        assert entry.input_modalities == ["text", "image"]
+
+    def test_empty_input_modalities_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="at least 1 item"):
+            ModelMetadataEntry.model_validate({"input_modalities": []})
+
+    @pytest.mark.parametrize("item", ["", "   "], ids=["empty", "blank"])
+    def test_blank_input_modality_is_rejected(self, item: str) -> None:
+        with pytest.raises(ValidationError, match="must be non-empty"):
+            ModelMetadataEntry.model_validate({"input_modalities": [item]})
+
+    def test_duplicate_input_modality_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="must be unique"):
+            ModelMetadataEntry.model_validate({"input_modalities": ["text", " text "]})
+
+    def test_unknown_input_modality_is_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            ModelMetadataEntry.model_validate(
+                {"input_modalities": ["text", "hologram"]}
+            )
+
 
 @pytest.mark.parametrize(
     "template",

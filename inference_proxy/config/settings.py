@@ -303,12 +303,36 @@ class ModelMetadataEntry(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=256)
     max_model_len: int | None = Field(default=None, ge=1)
     max_output_tokens: int | None = Field(default=None, ge=1)
-    input_modalities: list[Literal["text", "image", "audio", "video"]] | None = None
+    input_modalities: list[Literal["text", "image", "audio", "video"]] | None = Field(
+        default=None, min_length=1
+    )
     reasoning: bool | None = None
     supported_reasoning_levels: list[str] | None = Field(
         default=None, min_length=1, max_length=16
     )
     default_reasoning_level: str | None = Field(default=None, max_length=32)
+
+    @field_validator("input_modalities", mode="before")
+    @classmethod
+    def input_modalities_are_trimmed_and_unique(cls, value: object) -> object:
+        """Require non-empty trimmed modality names without duplicates."""
+        if value is None or not isinstance(value, list):
+            return value
+        cleaned: list[object] = []
+        for item in value:
+            if isinstance(item, str):
+                item = item.strip()
+                if not item:
+                    raise ValueError(
+                        "model_metadata input_modalities entries must be non-empty"
+                    )
+            if item in cleaned:
+                raise ValueError(
+                    "model_metadata input_modalities entries must be unique "
+                    "after trimming whitespace"
+                )
+            cleaned.append(item)
+        return cleaned
 
     @field_validator("supported_reasoning_levels")
     @classmethod

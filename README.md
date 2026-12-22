@@ -1737,9 +1737,10 @@ Fields: `display_name`, `max_model_len`, `max_output_tokens`,
 configuration wins field by field over derived values. Keys are matched
 exactly after surrounding whitespace is stripped (model ids are
 case-sensitive); empty keys, duplicates after trimming, and unknown keys at
-either level fail startup. Reasoning levels are trimmed, non-empty, and
-unique; when both `supported_reasoning_levels` and `default_reasoning_level`
-are set, the default must appear in the supported list.
+either level fail startup. Input modalities and reasoning levels are
+trimmed, non-empty, and unique; when both `supported_reasoning_levels` and
+`default_reasoning_level` are set, the default must appear in the supported
+list.
 
 Derived values: vLLM nodes advertise the launch `max_model_len` capped by the
 served `model_max_model_len`; profile-launched llama.cpp nodes advertise
