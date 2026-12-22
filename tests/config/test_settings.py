@@ -1063,6 +1063,51 @@ class TestModelMetadataSettings:
         with pytest.raises(ValidationError):
             ModelMetadataEntry.model_validate({"display_nam": "GLM"})
 
+    def test_reasoning_levels_are_trimmed(self) -> None:
+        entry = ModelMetadataEntry.model_validate(
+            {
+                "supported_reasoning_levels": [" low ", "max"],
+                "default_reasoning_level": " max ",
+            }
+        )
+        assert entry.supported_reasoning_levels == ["low", "max"]
+        assert entry.default_reasoning_level == "max"
+
+    @pytest.mark.parametrize("level", ["", "   "], ids=["empty", "blank"])
+    def test_blank_supported_reasoning_level_is_rejected(self, level: str) -> None:
+        with pytest.raises(ValidationError, match="must be non-empty"):
+            ModelMetadataEntry.model_validate({"supported_reasoning_levels": [level]})
+
+    def test_duplicate_supported_reasoning_level_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="must be unique"):
+            ModelMetadataEntry.model_validate(
+                {"supported_reasoning_levels": ["low", " low "]}
+            )
+
+    def test_overlong_supported_reasoning_level_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="at most 32 characters"):
+            ModelMetadataEntry.model_validate(
+                {"supported_reasoning_levels": ["x" * 33]}
+            )
+
+    @pytest.mark.parametrize("level", ["", "   "], ids=["empty", "blank"])
+    def test_blank_default_reasoning_level_is_rejected(self, level: str) -> None:
+        with pytest.raises(ValidationError, match="must not be empty"):
+            ModelMetadataEntry.model_validate({"default_reasoning_level": level})
+
+    def test_default_reasoning_level_must_be_supported(self) -> None:
+        with pytest.raises(ValidationError, match="must be one of"):
+            ModelMetadataEntry.model_validate(
+                {
+                    "supported_reasoning_levels": ["low", "max"],
+                    "default_reasoning_level": "high",
+                }
+            )
+
+    def test_default_reasoning_level_without_supported_list_is_allowed(self) -> None:
+        entry = ModelMetadataEntry.model_validate({"default_reasoning_level": "max"})
+        assert entry.default_reasoning_level == "max"
+
 
 @pytest.mark.parametrize(
     "template",

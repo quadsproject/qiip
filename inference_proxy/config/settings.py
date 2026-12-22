@@ -310,6 +310,60 @@ class ModelMetadataEntry(BaseModel):
     )
     default_reasoning_level: str | None = Field(default=None, max_length=32)
 
+    @field_validator("supported_reasoning_levels")
+    @classmethod
+    def reasoning_levels_are_trimmed_and_unique(
+        cls, value: list[str] | None
+    ) -> list[str] | None:
+        """Require non-empty trimmed level names without duplicates."""
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for item in value:
+            level = item.strip()
+            if not level:
+                raise ValueError(
+                    "model_metadata supported_reasoning_levels entries must "
+                    "be non-empty"
+                )
+            if len(level) > 32:
+                raise ValueError(
+                    "model_metadata supported_reasoning_levels entries must "
+                    "be at most 32 characters"
+                )
+            if level in cleaned:
+                raise ValueError(
+                    "model_metadata supported_reasoning_levels entries must "
+                    "be unique after trimming whitespace"
+                )
+            cleaned.append(level)
+        return cleaned
+
+    @field_validator("default_reasoning_level")
+    @classmethod
+    def default_reasoning_level_is_trimmed(cls, value: str | None) -> str | None:
+        """Reject blank values and strip surrounding whitespace."""
+        if value is None:
+            return None
+        level = value.strip()
+        if not level:
+            raise ValueError("model_metadata default_reasoning_level must not be empty")
+        return level
+
+    @model_validator(mode="after")
+    def default_reasoning_level_is_supported(self) -> Self:
+        """A configured default must appear in a configured supported list."""
+        if (
+            self.default_reasoning_level is not None
+            and self.supported_reasoning_levels is not None
+            and self.default_reasoning_level not in self.supported_reasoning_levels
+        ):
+            raise ValueError(
+                "model_metadata default_reasoning_level must be one of "
+                "supported_reasoning_levels"
+            )
+        return self
+
 
 class ModelMetadataSettings(BaseModel):
     """Per-model static metadata advertised on ``/v1/models`` (RFE #307).
